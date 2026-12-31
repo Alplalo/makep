@@ -1,0 +1,8 @@
+# Todo se ejecuta en el cluster (Linux): finales de línea LF siempre, también al hacer
+# checkout en Windows. Con CRLF, bash falla con "$'\r': command not found".
+* text=auto eol=lf
+
+# Binarios: no tocar
+*.png binary
+*.nc binary
+*.pdf binary

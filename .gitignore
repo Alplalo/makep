@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.ruff_cache/
+.pytest_cache/
+
+# Sistema / editores
+.DS_Store
+*.bak
+*.swp
+*~
+.vscode/
+.idea/
+
+# Resultados de análisis (se generan al ejecutar, no son código)
+*.dat
+*.nc
+*.xtc
+plots/
+
+# Logs y scripts generados en ejecución
+*.log
+makep_speeds.tsv
+envia_*.sh
+temp_jobinfo.tsv
+
+# Informes generados por makep report
+informe_*.html
+
+# Sprites propios de los hámsters del menú
+core_37/sprites/*.png
