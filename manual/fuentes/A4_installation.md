@@ -73,8 +73,10 @@ site init mycluster` finds it.
 
 **5. Fill in the profile**: open it and fill in the lines marked `FILL IN`, what makep could not find, such as a module
 or the Python of the analyses, and delete the mark: `makep doctor` lists the lines that still have it. Check the rest,
-and add what only you know: the QOS of each queue, the group and the account, the folder where the jobs work, the
-nodes whose GPUs fail. [](#install-profile) has every key.
+and add what only you know: the group and the account, the folder where the jobs work, the nodes whose GPUs fail.
+makep writes the QOS of a queue when SLURM refuses a job without one. The login node may not see the modules of the
+nodes. Then the profile has the AmberTools of makep, without `pmemd`, and the job of `makep doctor -q <queue>` (step 7)
+lists the ones with Amber: write one in `module amber`. [](#install-profile) has every key.
 
 **6. Choose the profile**: with the first profile of the copy there is nothing to do (`sites/default` names it).
 To use another one, or a profile of your own on a copy shared with others, set `MAKEP_SITE` in `~/.bashrc`, before

@@ -17,13 +17,12 @@ import shlex
 import shutil
 import subprocess
 import sys
-import tempfile
 
 from modulos.config import (JOBS_PATH, MINIFORGE_HOME, MOL_ENV_PATH, QOS_DEFECTO, QUEUES, cabecera_sbatch, cola_pedida,
                             cpus_defecto, modulo_amber, purgar_modulos, nombre_corto, nombre_qos, resolver_cola,
                             tiempo_job, SCRATCH_ES_TMPDIR, lineas_scratch)
 from modulos.proyecto import BUILD
-from modulos import proyecto
+from modulos import proyecto, sitio
 
 if JOBS_PATH not in sys.path:
     sys.path.insert(0, JOBS_PATH)
@@ -170,7 +169,7 @@ def huella_ahora(puestos=None):
             return None
         if not puestos:
             return su.huella_conf()
-        with tempfile.TemporaryDirectory() as d:
+        with sitio.carpeta_temporal() as d:
             copia = os.path.join(d, su.FICHERO_CONF)
             shutil.copy(su.ruta_conf(), copia)
             su.cambiar_general(copia, puestos)

@@ -6,15 +6,16 @@ la GPU, la memoria) y no deja nada en la cola. makep site init elige con ello lo
 cluster, y makep doctor dice qué cola no aceptaría los jobs de makep. No importa config: makep site init corre sin
 perfil.
 """
-import os
 import re
 import subprocess
-import tempfile
 
 from modulos import sitio
 
 # lo que dice SLURM cuando la cuenta no puede usar la partición (no es cosa de lo que pide el job)
 SIN_ACCESO = re.compile(r"invalid account|account/partition|not permitted|permission denied|access denied", re.I)
+
+# lo que dice cuando la partición pide un QOS y el job no lleva ninguno, o uno que no es de ella
+SIN_QOS = re.compile(r"\bqos specification|invalid qos", re.I)
 
 # los tiempos que se prueban cuando SLURM no acepta el límite de la partición
 TIEMPOS = ("2-00:00:00", "1-00:00:00", "12:00:00", "8:00:00", "6:00:00", "4:00:00", "3:00:00", "2:00:00", "1:00:00",
@@ -23,16 +24,13 @@ TIEMPOS = ("2-00:00:00", "1-00:00:00", "12:00:00", "8:00:00", "6:00:00", "4:00:0
 
 def probar(guion, timeout=20):
     """(True, "") si SLURM aceptaría ese guion (su texto); (False, el motivo) si no; (None, el motivo) si sbatch no está
-    o no contesta: no se sabe"""
-    with tempfile.TemporaryDirectory(prefix="makep_") as d:
-        ruta = os.path.join(d, "makep_test.sh")
-        with open(ruta, "w") as f:
-            f.write(guion if guion.endswith("\n") else guion + "\n")
-        try:
-            r = subprocess.run(["sbatch", "--test-only", ruta], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               universal_newlines=True, timeout=timeout)
-        except (OSError, subprocess.TimeoutExpired) as e:
-            return None, "sbatch did not answer" if isinstance(e, subprocess.TimeoutExpired) else str(e)
+    o no contesta: no se sabe. El guion va por la entrada de sbatch, sin fichero: en el disco de red de un portal, la
+    carpeta temporal no se podía borrar justo después y makep site init se paraba"""
+    try:
+        r = subprocess.run(["sbatch", "--test-only"], input=guion if guion.endswith("\n") else guion + "\n",
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return None, "sbatch did not answer" if isinstance(e, subprocess.TimeoutExpired) else str(e)
     if r.returncode == 0:
         return True, ""
     lineas = [x.strip() for x in r.stdout.splitlines() if x.strip()]
@@ -54,7 +52,7 @@ def tiempo_aceptado(limite, acepta):
     return next((t for t in TIEMPOS if sitio.segundos_tiempo(t) < sitio.segundos_tiempo(limite) and acepta(t)), None)
 
 
-def guion_minimo(particion, gpu_request=None, cpus=2, tareas=1, mem_gb=8, tiempo="0:20:00"):
+def guion_minimo(particion, gpu_request=None, cpus=2, tareas=1, mem_gb=8, tiempo="0:20:00", qos=None):
     """El guion de prueba de una partición que aún no está en ningún perfil, con lo que piden los jobs de makep (en el
     orden de config.cabecera_sbatch): cpus CPUs para cada una de sus tareas, en un nodo, y una GPU con gpu_request"""
     lineas = ["#!/bin/bash", "#SBATCH --job-name=makep_test", f"#SBATCH --ntasks={tareas}",
@@ -62,4 +60,5 @@ def guion_minimo(particion, gpu_request=None, cpus=2, tareas=1, mem_gb=8, tiempo
     if gpu_request:
         lineas.append(f"#SBATCH {gpu_request}")
     return "\n".join(lineas + [f"#SBATCH --mem={mem_gb}G", f"#SBATCH --partition={particion}",
-                               f"#SBATCH --time={tiempo}", "#SBATCH --export=NONE", "true", ""])
+                               *([f"#SBATCH --qos={qos}"] if qos else []), f"#SBATCH --time={tiempo}",
+                               "#SBATCH --export=NONE", "true", ""])

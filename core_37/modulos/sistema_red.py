@@ -448,6 +448,8 @@ def bajar_datos(pdb, carpeta, a_mano=None):
             hechos.append(r)
         # Las afinidades medidas de cada ligando (ChEMBL, por la InChIKey de su CCD) en la proteína de las cadenas
         con_ccd = [lig for lig in ligandos if lig not in su.ADITIVOS]
+        if any(chembl.hace_falta(carpeta, lig) for lig in con_ccd):
+            _buscando(f"measured affinities of {', '.join(con_ccd)} (ChEMBL)")
         r, f = chembl.asegurar(carpeta, con_ccd, accesos)
         if r:
             hechos.append(f"ChEMBL ({', '.join(r)})")
@@ -466,6 +468,11 @@ def bajar_datos(pdb, carpeta, a_mano=None):
         print(f"Could not download {', '.join(fallos)}: the review uses only the header of the PDB for "
               f"{'them' if len(fallos) > 1 else 'it'}")
 
+
+
+def _buscando(que):
+    """Dice qué se está buscando: con un servicio lento, makep system review pasaba minutos callado (4 min, KRAS)"""
+    print(f"Looking for {que}: from seconds to some minutes...", flush=True)
 
 
 def buscar_coberturas(meta, carpeta):
@@ -497,6 +504,7 @@ def buscar_coberturas(meta, carpeta):
         for acc in accesos:
             if acc in res:
                 continue
+            _buscando(f"other structures of {acc} in the PDB (PDBe, RCSB)")
             try:
                 entradas = fuente.entradas_mejores(pedir_json(fuente.URL_MEJORES.format(acc)), meta.get("codigo"))
             except urllib.error.HTTPError as e:
@@ -541,6 +549,7 @@ def buscar_homologas(pdb, carpeta, max_identidad=None):
         return None
     carpeta_h = os.path.join(carpeta, homologas.CARPETA)
     pedir = pedir_json
+    _buscando("homologous structures with metals or cofactors (RCSB, PDBe)")
 
     try:
         ruta_cof = os.path.join(carpeta_h, homologas.FICHERO_COFACTORES)

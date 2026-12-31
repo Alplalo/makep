@@ -229,30 +229,58 @@ def _limite(p):
     return p["limit"] if p["limit"].lower() not in ("infinite", "unlimited", "n/a", "") else None
 
 
-def probar_particiones(particiones, todas=False):
+def niveles_qos(nombres, datos):
+    """({nivel: QOS}, [los demás]) de los QOS que valen en una partición: normal, el de más prioridad, y low, el que lo
+    lleva en el nombre o tiene menos. datos: los de doctor.qos_slurm"""
+    def prioridad(n):
+        return datos.get(n, {}).get("prioridad", 0)
+
+    def bajo(n):
+        return "low" in n.lower()
+    orden = sorted(nombres, key=lambda n: (bajo(n), -prioridad(n)))
+    niveles = {"normal": orden[0]}
+    otro = next((n for n in orden[1:] if bajo(n)), orden[-1])
+    if bajo(otro) and otro != orden[0] or prioridad(otro) < prioridad(orden[0]):
+        niveles["low"] = otro
+    return niveles, [n for n in orden if n not in niveles.values()]
+
+
+def _forma(p, gpu, qos=None):
+    """(los argumentos de guion_minimo con los que SLURM acepta un job pequeño en esa partición, o None si no lo
+    acepta o no se sabe, lo que contestó prueba_envio.probar)"""
+    forma = {"qos": qos} if qos else {}
+    dicho = prueba_envio.probar(prueba_envio.guion_minimo(p["name"], gpu, **forma))
+    if dicho[0] is False and not prueba_envio.sin_acceso(dicho[1]) and not prueba_envio.SIN_QOS.search(dicho[1]):
+        tareas = dict(forma, cpus=1, tareas=2)
+        if prueba_envio.probar(prueba_envio.guion_minimo(p["name"], gpu, **tareas))[0]:
+            return tareas, (True, "")
+    return (forma if dicho[0] else None), dicho
+
+
+def probar_particiones(particiones, todas=False, qos=None):
     """(las que valen, [(nombre, motivo)] de las que esta cuenta no puede usar), según sbatch --test-only
     (prueba_envio: no envía nada). Apunta en cada una lo que hay que escribir en su cola: cpus_as si solo acepta las
-    CPUs como tareas, rechazo si no acepta un job pequeño de ninguna de las dos formas, y limite_qos si no acepta el
-    tiempo de la partición sino uno menor. todas: sin quitar ninguna (--partitions). Sin sbatch, las de sinfo tal
-    cual"""
+    CPUs como tareas, qos (los de la cuenta que valen) si no acepta un job sin QOS, rechazo si no acepta un job pequeño
+    de ninguna forma, y limite_qos si no acepta el tiempo de la partición sino uno menor. todas: sin quitar ninguna
+    (--partitions). qos: {partición: [los QOS de la cuenta]} (doctor.qos_cuenta). Sin sbatch, las de sinfo tal cual"""
     valen, fuera = [], []
     for p in particiones:
         gpu = "--gres=gpu:1" if p["gpus"] else None
-        bien, motivo = prueba_envio.probar(prueba_envio.guion_minimo(p["name"], gpu))
+        forma, (bien, motivo) = _forma(p, gpu)
         if bien is None:
             return particiones, []
-        if bien is False and prueba_envio.sin_acceso(motivo):
-            if not todas:
-                fuera.append((p["name"], motivo))
-                continue
+        if bien is False and prueba_envio.sin_acceso(motivo) and not todas:
+            fuera.append((p["name"], motivo))
+            continue
+        if bien is False and prueba_envio.SIN_QOS.search(motivo):
+            con = {q: _forma(p, gpu, q)[0] for q in (qos or {}).get(p["name"]) or (qos or {}).get("") or []}
+            p["qos"] = [q for q in con if con[q]]
+            forma = con[p["qos"][0]] if p["qos"] else None
+        if forma is None:
             p["rechazo"] = motivo
-        elif bien is False:
-            if prueba_envio.probar(prueba_envio.guion_minimo(p["name"], gpu, cpus=1, tareas=2))[0]:
+        else:
+            if "tareas" in forma:
                 p["cpus_as"] = "tasks"
-            else:
-                p["rechazo"] = motivo
-        if "rechazo" not in p:
-            forma = dict(cpus=1, tareas=2) if p.get("cpus_as") else {}
             limite = _limite(p) or "1-00:00:00"
             tiempo = prueba_envio.tiempo_aceptado(limite, lambda t, p=p, gpu=gpu, forma=forma: prueba_envio.probar(
                 prueba_envio.guion_minimo(p["name"], gpu, tiempo=t, **forma))[0])
@@ -273,15 +301,26 @@ def _lista_nodos(nodos, sangria="    "):
     return "\n".join(lineas + [actual])
 
 
+def _lineas_qos(niveles, otros, datos):
+    """Las claves qos de una cola que no acepta jobs sin QOS: sus niveles, con el cupo que SLURM le da al grupo"""
+    l = ["# QOS: SLURM refuses a job without one here. These are the ones of your account (sacctmgr show assoc),",
+         "# with the CPUs and GPUs that each one gives to the group. normal and low are what --qos takes, and auto of",
+         "# the menu tries them in this order"]
+    for nivel, nombre in niveles.items():
+        l.append(f"qos {nivel} = {nombre}")
+        l += [f"qos {nivel} {k} = {datos[nombre][k]}" for k in ("cpus", "gpus") if datos.get(nombre, {}).get(k)]
+    return l + ([f"# you also have: {' '.join(otros)}"] if otros else [])
+
+
 def _nodos(n):
     return f"{n} node" + ("" if n == 1 else "s")
 
 
 def texto_perfil(nombre, particiones, host=None, grupo=None, scratch=None, mem_cpu=None, modulos=None, conda=None,
-                 entornos=None, elegir=None, cuentas=None):
+                 entornos=None, elegir=None, cuentas=None, datos_qos=None):
     """El texto del perfil nuevo: [site], una [queue] por partición y [software]; lo que no se sabe, comentado con
     FILL IN. elegir: lo que va en MAKEP_SITE (su nombre en sites/ o su ruta). cuentas: las de SLURM del usuario
-    (sacctmgr), para la línea comentada de account"""
+    (sacctmgr), para la línea comentada de account. datos_qos: los de doctor.qos_slurm"""
     modulos = modulos or {}
     entornos = entornos or {}
     py_conda = entornos.get("mol")
@@ -309,6 +348,11 @@ def texto_perfil(nombre, particiones, host=None, grupo=None, scratch=None, mem_c
           f"mem_per_cpu_gb = {mem_cpu or 2}",
           "# GB of --mem of a job with a GPU, at least (pmemd.cuda needs about 10)", "gpu_min_mem_gb = 10", "",
           "# Who can use makep (user names). Without it, everyone", "# [users]", "# allowed = alice bob", ""]
+    niveles = {p["name"]: niveles_qos(p["qos"], datos_qos or {}) for p in particiones if p.get("qos")}
+    if niveles:
+        l[l.index("[site]") + 1:l.index("[site]") + 1] = [
+            "# the QOS level of a command without --qos (the levels are in each queue)",
+            f"default_qos = {'low' if all('low' in n for n, _ in niveles.values()) else 'normal'}"]
     usados = set()
     for i, p in enumerate(particiones, 1):
         q = nombre_cola(p["name"], usados)
@@ -318,13 +362,14 @@ def texto_perfil(nombre, particiones, host=None, grupo=None, scratch=None, mem_c
               ". The default partition" if p["default"] else ""),
               f"[queue {q}]", f"partition = {p['name']}", f"description = partition {p['name']}",
               "# the order in which auto of the menu tries the queues: the lowest number first",
-              f"auto_priority = {i}", _lista_nodos(p["nodes"]),
+              f"auto_priority = {i}", _lista_nodos(p["nodes"])]
+        l += _lineas_qos(*niveles[p["name"]], datos_qos or {}) if p["name"] in niveles else [
               "# QOS: without qos keys the jobs ask for none and SLURM gives the one of the account. With levels",
               "# (any names: what --qos takes. auto of the menu tries them in this order, the first one whose quota",
               "# has room for the job, else the last):",
               "#   qos normal = <its name in SLURM>", "#   qos normal cpus = <CPUs it gives to the group>",
-              "#   qos normal gpus = <GPUs it gives to the group>", "#   qos low = ...",
-              "# the line that loads each program on the nodes (amber: the same version for every step of a project)"]
+              "#   qos normal gpus = <GPUs it gives to the group>", "#   qos low = ..."]
+        l += ["# the line that loads each program on the nodes (amber: the same version for every step of a project)"]
         for programa in ("cuda", "amber"):
             if programa == "cuda" and not p["gpus"]:
                 continue
@@ -336,10 +381,12 @@ def texto_perfil(nombre, particiones, host=None, grupo=None, scratch=None, mem_c
             elif programa == "amber" and entornos.get("ambertools"):
                 l += ["# module avail found no amber here: AmberTools, from the environment of makep. It has no",
                       "# pmemd: the dynamics need the Amber of the cluster (module amber = module load",
-                      "# amber/<version>), or md_engine = sander on the CPUs, which is slow",
+                      "# amber/<version>: makep doctor -q lists the ones that the nodes of a queue have), or",
+                      "# md_engine = sander on the CPUs, which is slow",
                       f"module amber = {_activar(conda, entornos['ambertools'])}"]
             else:
-                l += [f"# FILL IN: module avail found no {programa} here",
+                l += [f"# FILL IN: module avail found no {programa} here" + (
+                          " (makep doctor -q lists the ones of the nodes)" if programa == "amber" else ""),
                       f"# module {programa} = module load {programa}/<version>"]
         if py_conda:
             l.append(f"module python = {_activar(conda, py_conda)}")
@@ -496,8 +543,7 @@ def texto_local(nombre, cpus, gpus, host=None, amber=(None, None), conda=None, e
 
 def comprobar_texto(texto):
     """None si el texto es un perfil que makep lee (sitio.cargar), o el error"""
-    import tempfile
-    with tempfile.TemporaryDirectory() as d:
+    with sitio.carpeta_temporal() as d:
         prueba = os.path.join(d, "nuevo.conf")
         with open(prueba, "w") as f:
             f.write(texto)
@@ -573,7 +619,8 @@ def init(args):
         print("sinfo did not answer or has no partitions: makep site init reads the queues from SLURM. Start from "
               "sites/example.conf instead (makep runs on the login node of a SLURM cluster)")
         return 1
-    particiones, fuera = probar_particiones(particiones, todas=bool(args.partitions))
+    from doctor import cuentas_usuario, qos_cuenta, qos_slurm
+    particiones, fuera = probar_particiones(particiones, todas=bool(args.partitions), qos=qos_cuenta())
     _, config_slurm = _salida(["scontrol", "show", "config"])
     memorias = mem_particiones(_salida(["scontrol", "show", "partition"])[1])
     for p in particiones:
@@ -581,8 +628,8 @@ def init(args):
     conda, entornos = conda_aqui()
     modulos = modulos_aqui(["amber", "cuda"] if any(p["gpus"] for p in particiones) else ["amber"])
     elegir = nombre if ruta == sitio.CARPETA / f"{nombre}.conf" else str(ruta)
-    from doctor import cuentas_usuario
     texto = texto_perfil(nombre, particiones, grupo=args.group,
+                         datos_qos=qos_slurm() if any(p.get("qos") for p in particiones) else None,
                          host=None if args.no_host else host_entrada(socket.gethostname()),
                          scratch=args.scratch, mem_cpu=mem_por_cpu(config_slurm), modulos=modulos, conda=conda,
                          entornos=entornos, elegir=elegir, cuentas=sorted(cuentas_usuario() or []))

@@ -1,5 +1,15 @@
 makep: release notes
 
+0.10.1
+  - makep install stopped at the site profile on a login node whose temporary folder is on a network disk.
+    makep site init and makep doctor now ask SLURM without writing files.
+  - In a partition that refuses a job without a QOS, makep site init writes the ones of your account (qos
+    normal and qos low, with the CPUs and GPUs that each one gives to the group) and default_qos. makep
+    doctor says which ones you have when the queue has none.
+  - makep doctor -q lists the modules of the node with Amber when the program of the dynamics is missing: the
+    login node may not see them.
+  - makep system review says what it is looking for in the public databases, which can take some minutes.
+
 0.10.0
   - makep install (the first time, bash install.sh) installs makep with one command: a conda environment in
     the folder of makep with its Python, pdb2pqr, PROPKA and fpocket (and AmberTools if there is no Amber),

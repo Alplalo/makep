@@ -2,7 +2,7 @@ cff-version: 1.2.0
 message: "If you use makep in your work, please cite it like this."
 title: "makep: molecular dynamics of proteins with Amber, from the PDB to the analyses"
 type: software
-version: 0.10.0
+version: 0.10.1
 authors:
   - family-names: "Plazas López"
     given-names: "Albert"

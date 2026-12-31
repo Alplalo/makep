@@ -162,10 +162,10 @@ def comprobar_cola(cola, particiones, qos_slurm, qos_defecto):
 PASAJERO = re.compile(r"down|drain|reserv|unable to contact|try again|temporar", re.I)
 
 
-def comprobar_envios(colas, con_gpu, qos_defecto, probar=prueba_envio.probar):
+def comprobar_envios(colas, con_gpu, qos_defecto, probar=prueba_envio.probar, qos=None):
     """[(nivel, texto)] de lo que contesta SLURM a los jobs de makep en cada cola, sin enviarlos (sbatch --test-only):
     uno con la GPU en las que tienen (con_gpu, los nombres de sus particiones) y uno sin ella, y el que vale, con el
-    time_limit de la cola. Con el rechazo, qué cambiar en el perfil"""
+    time_limit de la cola. Con el rechazo, qué cambiar en el perfil. qos: los de la cuenta (qos_cuenta)"""
     from modulos.config import cabecera_sbatch, mem_gpu, motor_md, nombre_corto, nombre_qos
     res = []
     for cola in colas.values():
@@ -187,6 +187,11 @@ def comprobar_envios(colas, con_gpu, qos_defecto, probar=prueba_envio.probar):
             elif prueba_envio.sin_acceso(motivo):
                 res.append((FALLA, f"{q} your account cannot send jobs to {cola['name']} ({motivo}): another account "
                                    "in [site], or delete this queue from the profile"))
+                break
+            elif prueba_envio.SIN_QOS.search(motivo):
+                suyos = (qos or {}).get(cola["name"]) or (qos or {}).get("") or []
+                res.append((FALLA, f"{q} SLURM wants another QOS in {cola['name']} ({motivo}): qos normal = <its name> "
+                                   "in this queue" + (f". Your account has there {', '.join(suyos)}" if suyos else "")))
                 break
             elif cola.get("cpus_as") != "tasks" and pide(dict(cola, cpus_as="tasks"))[0]:
                 res.append((FALLA, f"{q} SLURM refuses {que} ({motivo}) and accepts it with its CPUs as tasks: add "
@@ -305,6 +310,30 @@ def cuentas_usuario():
         return None
     rc, texto = _salida(["sacctmgr", "-n", "-P", "show", "assoc", f"user={usuario}", "format=account"])
     return {x.strip() for x in texto.split() if x.strip()} if rc == 0 else None
+
+
+def qos_cuenta():
+    """{partición: [los QOS que tiene ahí la cuenta]} de sacctmgr show assoc ("": los que valen en todas), o {}"""
+    usuario, res = os.environ.get("USER", ""), {}
+    rc, texto = _salida(["sacctmgr", "-n", "-P", "show", "assoc", f"user={usuario}", "format=partition,qos"]) \
+        if usuario else (1, "")
+    for linea in texto.splitlines() if rc == 0 else []:
+        particion, _, nombres = linea.strip().partition("|")
+        suyos = res.setdefault(particion, [])
+        suyos += [q for q in nombres.strip("|").split(",") if q and q not in suyos]
+    return res
+
+
+def qos_slurm():
+    """{QOS: {"prioridad", "cpus", "gpus"}} de sacctmgr show qos: su prioridad y lo que da a todo el grupo (GrpTRES)"""
+    rc, texto = _salida(["sacctmgr", "-n", "-P", "show", "qos", "format=name,priority,grptres"])
+    res = {}
+    for linea in texto.splitlines() if rc == 0 else []:
+        c = linea.strip().split("|") + ["", ""]
+        cupo = {k: re.search(rf"(?:^|,){t}=(\d+)", c[2]) for k, t in (("cpus", "cpu"), ("gpus", "gres/gpu"))}
+        res[c[0]] = {k: int(m.group(1)) for k, m in cupo.items() if m}
+        res[c[0]]["prioridad"] = int(c[1]) if c[1].isdigit() else 0
+    return res
 
 
 def programas_dinamica(cola):
@@ -525,7 +554,7 @@ def guion_nodo(cola, qos_name, gpu=False):
     que la usa. HOME y USER, los del entorno con que empezó el proceso (/proc/$$/environ): la cabecera ya los ha puesto
     (config.LINEAS_CUENTA)"""
     from modulos.config import (GAUSSIAN, MINIFORGE_HOME, MODULO_RESP, MOL_ENV_PATH, ORCA, XTB, FPOCKET_ENV,
-                                cabecera_sbatch, lineas_scratch, mem_gpu, modulo_amber, nombre_corto)
+                                cabecera_sbatch, lineas_scratch, mem_gpu, modulo_amber, motor_md, nombre_corto)
     mem_gb = mem_gpu(cola) if gpu else 4
     q = f"[queue {nombre_corto(cola)}]"
     mods = cola.get("modules") or {}
@@ -590,6 +619,11 @@ def guion_nodo(cola, qos_name, gpu=False):
                "(", "    fallos=0", "    module purge >/dev/null 2>&1"]
     lineas += [f"    {mods[m]}" for m in ("cuda", "amber") if mods.get(m)]
     lineas += [f'    orden {p} {"FAIL" if n == FALLA else "warn"} "{para}"' for p, n, para in programas_dinamica(cola)]
+    # los módulos de Amber del nodo: desde el portal pueden no verse
+    lineas += [f"    if ! hay {motor_md(cola)['programa']}; then",
+               "        m=$(module -t avail 2>&1 | grep -iE '(^|/)amber' | tr '\\n' ' ')",
+               '        if [ -n "$m" ]; then aviso "the modules of this node with Amber: $m(module amber = module load '
+               f'<one>, in {q} of the site profile)"; fi; fi']
     if gpu:
         lineas += ['    if hay nvidia-smi && nvidia-smi -L >/dev/null 2>&1; then',
                    '        ok "GPU: $(nvidia-smi -L | head -n 1)"',
@@ -749,7 +783,7 @@ def main(argv=None):
         if rc == 0:
             con_gpu = {p for p, nodos in leer_sinfo(sinfo).items() if any(g for _, g, _ in nodos.values())}
             colas += comprobar_envios({k: c for k, c in QUEUES.items() if c["name"] in leer_sinfo(sinfo)}, con_gpu,
-                                      QOS_DEFECTO)
+                                      QOS_DEFECTO, qos=qos_cuenta())
         parte("The queues of the site profile against SLURM", colas)
     parte("The software of the jobs (as seen from here)", comprobar_software())
     if args.queue:

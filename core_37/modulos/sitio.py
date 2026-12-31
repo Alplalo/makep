@@ -15,9 +15,13 @@ dice sites/default (lo escribe makep site init si no está). config.ENTORNO_JOBS
 (--export=NONE no la pasa), que cargan config.py: lo mismo en los nodos."""
 
 import configparser
+import contextlib
 import fnmatch
 import os
 import re
+import shutil
+import tempfile
+import time
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[2]
@@ -152,6 +156,22 @@ def _gb(seccion, clave, ruta):
     if not 0 < valor < float("inf"):
         raise ErrorPerfil(f"{ruta}: [{seccion.name}] {clave} has to be a number of GB ({seccion[clave]})")
     return int(valor) if valor == int(valor) else valor
+
+
+@contextlib.contextmanager
+def carpeta_temporal():
+    """Una carpeta temporal que se borra al salir. tempfile.TemporaryDirectory da un error si no puede, y en un disco de
+    red (el /scratch de un portal) una carpeta recién vaciada puede no estarlo aún: se intenta otra vez, y si no, se
+    queda"""
+    d = tempfile.mkdtemp(prefix="makep_")
+    try:
+        yield d
+    finally:
+        for _ in range(5):
+            shutil.rmtree(d, ignore_errors=True)
+            if not os.path.isdir(d):
+                break
+            time.sleep(0.1)
 
 
 def en_host(host, maquina):
