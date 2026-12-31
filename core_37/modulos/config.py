@@ -113,6 +113,8 @@ MINIFORGE_HOME = _SITIO["MINIFORGE_HOME"]
 # (env <nombre> de su [queue]), y ese gana. mol: pdb2pqr y PROPKA (el review, la protonación, system)
 ENTORNOS = _SITIO["ENTORNOS"]
 MOL_ENV_PATH = ENTORNOS.get("mol", "")
+# Los que makep conoce: que falte uno en el perfil no es un JOBS_CONFIG mal escrito (comprobar_jobs)
+ENTORNOS_DE_MAKEP = ("mol",)
 
 # Gaussian para las cargas RESP de los ligandos (makep system params, [parameters] RES = resp) y los modelos QM de
 # MCPB.py ([gaussian] del perfil; en el clúster de origen, lo mismo en las dos colas: init_gaussian.sh de la
@@ -811,9 +813,10 @@ def comprobar_jobs():
                 errores.append(f"{c.get('script')}: '{viejo}' is now '{nuevo}'")
         if c.get("gpu") not in (None,) + MODOS_GPU:
             errores.append(f"{c.get('script')}: gpu {c['gpu']!r} is not one of {', '.join(MODOS_GPU)}")
-        # un entorno que no está en ninguna cola ni en ENTORNOS (mal escrito). Uno que falta solo en una cola lo dice
-        # el envío a esa cola
-        if c.get("entorno") and not any(entorno_job(c, cola)[1] for cola in QUEUES.values()):
+        # un entorno que no está en ninguna cola ni en ENTORNOS (mal escrito). Uno de makep que falta en el perfil lo
+        # dicen makep doctor y el envío de ese job: aquí paraba los demás y hasta su ayuda (un perfil sin conda)
+        if c.get("entorno") and c["entorno"] not in ENTORNOS_DE_MAKEP and not any(
+                entorno_job(c, cola)[1] for cola in QUEUES.values()):
             errores.append(f"{c.get('script')}: entorno {c['entorno']!r} is not in ENTORNOS nor in the entornos "
                            "of a queue")
         vistos.append(c.get("script"))

@@ -1,4 +1,8 @@
 makep: release notes
 
+0.9.1
+  With a site profile without conda, makep submit-<job>, makep pipeline and their help work. Only the job
+  that needs the missing environment (protonation) stops, and it says which one.
+
 0.9.0
   First public version.
