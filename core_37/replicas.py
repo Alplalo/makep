@@ -34,6 +34,7 @@ import glob
 import os
 import random
 import re
+import shlex
 import shutil
 import sys
 
@@ -637,6 +638,8 @@ def estado_replica(carpeta, cola):
     finally:
         os.chdir(previa)
     textos.append(f"prod {hechos}/{total if total else '?'} blocks" if os.path.exists(sub) or hechos else "no prod")
+    if total and not hechos and not os.path.exists(os.path.join(c_prod, amber_md.JOBS_FILE)):  # SLURM no la quiso
+        textos[-1] += " (\033[31mnot submitted\033[0m)"
     if hechos and textos[0] == "no eq":  # la equilibración se hizo en otra carpeta
         textos.pop(0)
     jobs = cola.get(os.path.realpath(c_eq), []) + (cola.get(os.path.realpath(c_prod), []) if c_prod != c_eq else [])
@@ -908,6 +911,10 @@ def _crear_replica(nombre, origen, args, queue_config, qos_name, ig_heat, ig_pre
                 ids = f.read().split()
     finally:
         os.chdir(previa)
+    if rc and not ids:  # ni un job: la equilibración acabaría y nada la seguiría
+        orden = f"cd {shlex.quote(os.path.normpath(c_prod))} && makep prod {' '.join(map(shlex.quote, argv))}"
+        print(f"\033[31m{nombre}: its production is NOT in the queue\033[0m (what stopped it is above). Its "
+              f"equilibration is (job {eq_id}), so do not repeat the replica. When it is fixed: {orden}")
     print()
     # por_job_pedido: el --per-job dado (None: los que caben en el tiempo, prod.por_job_auto). El "por_job" de antes
     # (10 aunque no se diera) ya no se hereda: es reparto de la cola, no protocolo
@@ -1502,7 +1509,7 @@ def ver_o_crear(args, en_proyecto):
     registro.setdefault("replicas", {})
     usadas = {v.get(k) for v in registro["replicas"].values() for k in ("ig_heat", "ig_press")}
     print()
-    fallos = 0
+    fallos, sin_prod = 0, []
     for nombre in nuevas:
         datos = crear_replica(nombre, origen, args, queue_config, qos_name, semilla(usadas), semilla(usadas), propia)
         if datos is None:
@@ -1513,8 +1520,11 @@ def ver_o_crear(args, en_proyecto):
         registro["replicas"][nombre] = datos
         guardar_registro(registro)  # tras cada una: si algo falla a medias, lo enviado queda apuntado
         fallos += 0 if datos["ok"] else 1
+        sin_prod += [nombre] if not datos["ok"] and not datos["prod_jobs"] else []
     guardar_registro(registro)
-    print(f"Recorded in {FICHERO}. Progress: makep replicas")
+    print(f"Recorded in {FICHERO}. Progress: makep replicas"
+          + (f". \033[31mWithout production: {', '.join(sin_prod)}\033[0m (how to submit it is above)" if sin_prod
+             else ""))
     return 1 if fallos else 0
 
 

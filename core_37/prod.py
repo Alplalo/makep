@@ -386,8 +386,8 @@ def escribir_sub(nombre, serie, top, inicial, total, por_job, queue_config, qos_
     # con la GPU (o en una CPU), una CPU más para la copia de cada bloque; con mpirun, sus procesos
     cabecera = cabecera_sbatch(f"{inicial_usuario}_{etiqueta_prod(nombre)}", "prod_%j.out", "prod_%j.err",
                                queue_config, qos_name, limite, tareas=motor["procesos"],
-                               cpus_por_tarea=1 if motor["procesos"] > 1 else CPUS_PROD, mem_gb=mem_md(motor),
-                               gpu=motor["gpu"])
+                               cpus_por_tarea=1 if motor["procesos"] > 1 else CPUS_PROD,
+                               mem_gb=mem_md(motor, queue_config), gpu=motor["gpu"])
     sander = motor["programa"].startswith("sander")
     # sander: la copia del mdin sin la &end de la entrada de grupos (config.PARA_SANDER_SH)
     para_sander = (PARA_SANDER_SH + "para_sander mdin .mdin.sander || exit 1\n") if sander else ""

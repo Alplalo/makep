@@ -41,13 +41,16 @@ from pathlib import Path  # noqa: E402
 RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ / "core_37"))
 
-from modulos import sitio  # noqa: E402
+from modulos import prueba_envio, sitio  # noqa: E402
 
 ORDEN_SINFO = ["sinfo", "-h", "-N", "-o", "%N|%P|%c|%G|%l"]
 # el entorno de conda de environment.yml (AmberTools, numpy, scipy, matplotlib, pdb2pqr, PROPKA), o el mol del clúster
 # de origen
 ENTORNOS_MOL = ("makep", "mol")
 CONDAS = ("miniforge3", "mambaforge", "miniconda3", "anaconda3")
+# el entorno que hace makep install (install.sh), en esta copia de makep, y el fichero que dice con qué conda
+INSTALADO = RAIZ / "env"
+CONDA_INSTALADO = "makep_conda"
 ANCHO = 100  # las líneas de la lista de nodos
 # gpu_speed de una cola con GPUs, comentado: hasta que hay bloques medidos (modulos/rendimiento.py)
 GPU_SPEED = ["# how fast its GPUs run the dynamics compared with the estimate of makep, for the time of a block",
@@ -126,15 +129,48 @@ def modulos_aqui(programas):
 
 
 def _con_home(ruta):
-    """/home/ana/miniforge3 -> $HOME/miniforge3 (el perfil vale para cualquier cuenta del grupo)"""
+    """/home/ana/miniforge3 -> $HOME/miniforge3 (el perfil vale para cualquier cuenta del grupo). El entorno de makep
+    install y su conda, con su ruta entera: son los mismos para todas las cuentas"""
     casa = os.path.expanduser("~")
+    if ruta in (str(INSTALADO), conda_instalado()):
+        return ruta
     return "$HOME" + ruta[len(casa):] if casa not in ("", "/") and (ruta == casa or ruta.startswith(casa + "/")) \
         else ruta
 
 
+def conda_instalado():
+    """La carpeta del conda con el que makep install hizo su entorno, o None"""
+    try:
+        return (INSTALADO / CONDA_INSTALADO).read_text().strip() or None
+    except OSError:
+        return None
+
+
+def _entornos_de(conda):
+    """Las carpetas de los entornos que se ven: los de envs/ de ese conda y los que apunta conda en
+    ~/.conda/environments.txt (con envs_dirs en .condarc, un cluster los guarda en otro disco)"""
+    envs = os.path.join(conda, "envs")
+    res = [os.path.join(envs, e) for e in sorted(os.listdir(envs))] if os.path.isdir(envs) else []
+    try:
+        with open(os.path.expanduser("~/.conda/environments.txt")) as f:
+            res += [x.strip() for x in f if x.strip() and x.strip() not in res]
+    except OSError:
+        pass
+    return res
+
+
 def conda_aqui():
-    """(carpeta de conda, {nombre del entorno en el perfil: su carpeta}) de esta cuenta: la de CONDA_EXE o la primera
-    de CONDAS en el home con etc/profile.d/conda.sh; su entorno mol (makep de environment.yml, o mol) y fpocket"""
+    """(carpeta de conda, {nombre del entorno en el perfil: su carpeta}) de esta cuenta. Primero, el entorno de makep
+    install, que lo tiene todo. Si no, el conda de CONDA_EXE o el primero de CONDAS en el home con
+    etc/profile.d/conda.sh, y de sus entornos (_entornos_de) el mol (makep de environment.yml, o mol) y fpocket"""
+    base = conda_instalado()
+    if base and (INSTALADO / "bin" / "python").is_file():
+        entornos = {"mol": str(INSTALADO)}
+        if (INSTALADO / "bin" / "mdpocket").is_file():
+            entornos["fpocket_env"] = str(INSTALADO)
+        if (INSTALADO / "bin" / "sander").is_file():
+            entornos["ambertools"] = str(INSTALADO)
+        return base, entornos
     candidatas = []
     if os.environ.get("CONDA_EXE"):
         candidatas.append(str(Path(os.environ["CONDA_EXE"]).resolve().parents[1]))
@@ -143,16 +179,22 @@ def conda_aqui():
     if not conda:
         return None, {}
     entornos = {}
-    mol = next((os.path.join(conda, "envs", e) for e in ENTORNOS_MOL
-                if os.path.isfile(os.path.join(conda, "envs", e, "bin", "python"))), None)
+    todos = _entornos_de(conda)
+    mol = next((e for nombre in ENTORNOS_MOL for e in todos
+                if os.path.basename(e) == nombre and os.path.isfile(os.path.join(e, "bin", "python"))), None)
     if mol:
         entornos["mol"] = mol
-    fpocket = next((os.path.join(conda, "envs", e) for e in sorted(os.listdir(os.path.join(conda, "envs")))
-                    if "fpocket" in e and os.path.isfile(os.path.join(conda, "envs", e, "bin", "mdpocket"))), None) \
-        if os.path.isdir(os.path.join(conda, "envs")) else None
+    # el de makep lo trae (environment.yml); si no, uno que se llame fpocket
+    fpocket = next((e for e in [mol or ""] + [e for e in todos if "fpocket" in os.path.basename(e)]
+                    if os.path.isfile(os.path.join(e, "bin", "mdpocket"))), None)
     if fpocket:
         entornos["fpocket_env"] = fpocket
     return conda, entornos
+
+
+def _activar(conda, entorno):
+    """La línea que activa un entorno de conda en un job"""
+    return f'source "{_con_home(conda)}/etc/profile.d/conda.sh" && conda activate "{_con_home(entorno)}"'
 
 
 def mem_por_cpu(texto):
@@ -160,6 +202,64 @@ def mem_por_cpu(texto):
     (makep nunca pide menos); None si no lo da (DefMemPerNode, UNLIMITED)"""
     m = re.search(r"^\s*DefMemPerCPU\s*=\s*(\d+)", texto or "", re.M)
     return max(1, math.ceil(int(m.group(1)) / 1024)) if m else None
+
+
+def mem_particiones(texto):
+    """{partición: GB por CPU} de scontrol show partition, de las que dicen el suyo (DefMemPerCPU, en MB), redondeado
+    abajo: por encima de MaxMemPerCPU, que suele ser el mismo, SLURM cobra más CPUs"""
+    res = {}
+    for bloque in re.split(r"(?m)^(?=PartitionName=)", texto or ""):
+        nombre = re.match(r"PartitionName=(\S+)", bloque)
+        mem = re.search(r"\bDefMemPerCPU=(\d+)", bloque)
+        if nombre and mem and int(mem.group(1)) >= 11:
+            res[nombre.group(1)] = math.floor(int(mem.group(1)) / 10.24) / 100
+    return res
+
+
+def host_entrada(nombre):
+    """login2 -> login*: un cluster con varios nodos de entrada reparte a la gente entre ellos, y con uno solo escrito
+    makep no iba en los demás"""
+    corto, punto, dominio = nombre.partition(".")
+    patron = re.sub(r"\d+$", "*", corto)
+    return nombre if patron == "*" else patron + punto + dominio
+
+
+def _limite(p):
+    """El --time más largo de una partición de sinfo, o None si no tiene"""
+    return p["limit"] if p["limit"].lower() not in ("infinite", "unlimited", "n/a", "") else None
+
+
+def probar_particiones(particiones, todas=False):
+    """(las que valen, [(nombre, motivo)] de las que esta cuenta no puede usar), según sbatch --test-only
+    (prueba_envio: no envía nada). Apunta en cada una lo que hay que escribir en su cola: cpus_as si solo acepta las
+    CPUs como tareas, rechazo si no acepta un job pequeño de ninguna de las dos formas, y limite_qos si no acepta el
+    tiempo de la partición sino uno menor. todas: sin quitar ninguna (--partitions). Sin sbatch, las de sinfo tal
+    cual"""
+    valen, fuera = [], []
+    for p in particiones:
+        gpu = "--gres=gpu:1" if p["gpus"] else None
+        bien, motivo = prueba_envio.probar(prueba_envio.guion_minimo(p["name"], gpu))
+        if bien is None:
+            return particiones, []
+        if bien is False and prueba_envio.sin_acceso(motivo):
+            if not todas:
+                fuera.append((p["name"], motivo))
+                continue
+            p["rechazo"] = motivo
+        elif bien is False:
+            if prueba_envio.probar(prueba_envio.guion_minimo(p["name"], gpu, cpus=1, tareas=2))[0]:
+                p["cpus_as"] = "tasks"
+            else:
+                p["rechazo"] = motivo
+        if "rechazo" not in p:
+            forma = dict(cpus=1, tareas=2) if p.get("cpus_as") else {}
+            limite = _limite(p) or "1-00:00:00"
+            tiempo = prueba_envio.tiempo_aceptado(limite, lambda t, p=p, gpu=gpu, forma=forma: prueba_envio.probar(
+                prueba_envio.guion_minimo(p["name"], gpu, tiempo=t, **forma))[0])
+            if tiempo and tiempo != limite:
+                p["limite_qos"] = tiempo
+        valen.append(p)
+    return (valen, fuera) if valen else (particiones, [])
 
 
 def _lista_nodos(nodos, sangria="    "):
@@ -189,8 +289,8 @@ def texto_perfil(nombre, particiones, host=None, grupo=None, scratch=None, mem_c
          "# lines marked FILL IN. Every key with what it does: sites/example.conf. makep uses this profile when",
          f"# sites/default names it, or with MAKEP_SITE={elegir or nombre}. Then run makep doctor.",
          "", "[site]", f"name = {nombre}",
-         "# the machine where makep runs (the login node). Without it, any"]
-    l.append(f"host = {host}" if host else "# host = login01")
+         "# the machine where makep runs (the login node), one or several, or a pattern. Without it, any"]
+    l.append(f"host = {host}" if host else "# host = login*")
     l += ["# makep queues shows the jobs of the users whose name starts with group. Without it, your own jobs",
           f"group = {grupo}" if grupo else "# group = mylab",
           "# the SLURM account the jobs are charged to (sbatch --account), and the jobs of makep queues without a",
@@ -202,7 +302,7 @@ def texto_perfil(nombre, particiones, host=None, grupo=None, scratch=None, mem_c
           "# it, the TMPDIR of the node (or /tmp). If SLURM gives each job a folder of its own, scratch_per_job = yes"]
     l.append(f"scratch = {scratch}" if scratch else "# scratch = /scratch/$USER")
     l.append("# GB per CPU that SLURM gives a job without --mem (DefMemPerCPU): makep never asks for less")
-    if not mem_cpu:
+    if not mem_cpu and not all(p.get("mem_cpu") for p in particiones):
         l.append("# FILL IN: scontrol show config has no DefMemPerCPU (2 is the usual one)")
     l += ["# the log of makep (who submitted what, in which folder): a file (relative: in the folder of makep) or off.",
           "# Without it, ~/.makep/makep.log of each account", "# log = makep_program.log",
@@ -233,15 +333,19 @@ def texto_perfil(nombre, particiones, host=None, grupo=None, scratch=None, mem_c
                 if len(todas) > 1:
                     l.append(f"# module avail {programa}: {' '.join(todas)}")
                 l.append(f"module {programa} = module load {version}")
+            elif programa == "amber" and entornos.get("ambertools"):
+                l += ["# module avail found no amber here: AmberTools, from the environment of makep. It has no",
+                      "# pmemd: the dynamics need the Amber of the cluster (module amber = module load",
+                      "# amber/<version>), or md_engine = sander on the CPUs, which is slow",
+                      f"module amber = {_activar(conda, entornos['ambertools'])}"]
             else:
                 l += [f"# FILL IN: module avail found no {programa} here",
                       f"# module {programa} = module load {programa}/<version>"]
         if py_conda:
-            l.append(f'module python = source "{_con_home(conda)}/etc/profile.d/conda.sh" && conda activate '
-                     f'"{_con_home(py_conda)}"')
+            l.append(f"module python = {_activar(conda, py_conda)}")
         else:
             l += ["# FILL IN: the line that gives the analyses a python3 with numpy, scipy and matplotlib (the conda",
-                  "# environment of environment.yml: conda env create -f environment.yml)",
+                  "# environment of makep install)",
                   "# module python = source \"$HOME/miniforge3/etc/profile.d/conda.sh\" && conda activate makep"]
         if p["gpus"]:
             l += ["# how a job asks for its GPU", "gpu_request = --gres=gpu:1",
@@ -249,11 +353,22 @@ def texto_perfil(nombre, particiones, host=None, grupo=None, scratch=None, mem_c
         else:
             l += ["# no GPUs: the analyses run here. The equilibration and the production too, on the CPUs, with",
                   "# md_engine = pmemd.MPI or sander.MPI (and md_cpus = <MPI processes>, 16 without it)"]
+        if p.get("rechazo"):
+            l += [f"# FILL IN: sbatch --test-only refuses a small job in this partition: {p['rechazo']}"]
+        if p.get("cpus_as"):
+            l += ["# SLURM refuses --ntasks=1 --cpus-per-task=2 here and takes the same CPUs as tasks",
+                  f"cpus_as = {p['cpus_as']}"]
+        if p.get("mem_cpu"):
+            l += ["# the GB per CPU of this partition (its DefMemPerCPU). makep asks for this or for what each job",
+                  "# needs, the bigger one. If the jobs of this queue run out of memory, raise it",
+                  f"mem_per_cpu_gb = {p['mem_cpu']:g}"]
         l += ["# more #SBATCH options for every job of this queue (the account to charge, a constraint...), one",
               "# per line", "sbatch_extra ="]
-        limite = p["limit"] if p["limit"].lower() not in ("infinite", "unlimited", "n/a", "") else None
-        l += ["# the longest --time of the partition" + ("" if limite else ": it has none, so the longest makep asks "
-                                                         "for (FILL IN)"),
+        limite = p.get("limite_qos") or _limite(p)
+        porque = "" if limite else ": it has none, so the longest makep asks for (FILL IN)"
+        if p.get("limite_qos"):
+            porque = f": it says {p['limit']}, but SLURM refuses more than this (a limit of the QOS)"
+        l += ["# the longest --time of the partition" + porque,
               f"time_limit = {limite or '1-00:00:00'}", "# CPUs of each node (every job asks for one node)",
               f"cpus_per_node = {p['cpus']}", ""]
     l += ["[software]", "# conda (Miniforge) of the jobs that activate an environment"]
@@ -261,7 +376,7 @@ def texto_perfil(nombre, particiones, host=None, grupo=None, scratch=None, mem_c
                                                             "# miniforge = $HOME/miniforge3"]
     l.append("# the environment of makep system: pdb2pqr and PROPKA (environment.yml has them)")
     l += [f"env mol = {_con_home(entornos['mol'])}"] if entornos.get("mol") else [
-        "# FILL IN: no environment makep or mol found (conda env create -f environment.yml)",
+        "# FILL IN: no environment makep or mol found (makep install makes it)",
         "# env mol = $HOME/miniforge3/envs/makep"]
     l.append("# the conda environment with fpocket 4 (mdpocket) of makep submit-pockets")
     l.append(f"fpocket_env = {_con_home(entornos['fpocket_env'])}" if entornos.get("fpocket_env") else
@@ -275,9 +390,9 @@ def texto_perfil(nombre, particiones, host=None, grupo=None, scratch=None, mem_c
     return "\n".join(l)
 
 
-def amber_aqui():
-    """(la línea de "module amber" de un perfil local, o None, y lo que se ve aquí): el amber.sh de AMBERHOME, o
-    nada si Amber ya está en el PATH de esta terminal (lo heredan los jobs)"""
+def amber_aqui(conda=None, entornos=None):
+    """(la línea de "module amber" de un perfil local, o None, y lo que se ve aquí): el amber.sh de AMBERHOME, nada si
+    Amber ya está en el PATH de esta terminal (lo heredan los jobs), o el AmberTools del entorno de makep install"""
     casa = os.environ.get("AMBERHOME", "")
     if casa and os.path.isfile(os.path.join(casa, "amber.sh")):
         return f'source "{_con_home(casa)}/amber.sh"', f"AMBERHOME={casa}"
@@ -285,6 +400,8 @@ def amber_aqui():
         ruta = shutil.which(programa)
         if ruta:
             return None, f"{programa} in the PATH ({os.path.dirname(ruta)})"
+    if (entornos or {}).get("ambertools"):
+        return _activar(conda, entornos["ambertools"]), "AmberTools, in the environment of makep"
     return None, None
 
 
@@ -293,10 +410,10 @@ PROGRAMAS_DINAMICA = ("pmemd.cuda", "pmemd.MPI", "sander.MPI", "pmemd", "sander"
 
 
 def programas_aqui():
-    """Los de PROGRAMAS_DINAMICA que hay aquí: en el PATH o en $AMBERHOME/bin"""
-    casa = os.environ.get("AMBERHOME", "")
+    """Los de PROGRAMAS_DINAMICA que hay aquí: en el PATH, en $AMBERHOME/bin o en el entorno de makep install"""
+    casas = [os.environ.get("AMBERHOME", ""), str(INSTALADO)]
     return {p for p in PROGRAMAS_DINAMICA
-            if shutil.which(p) or (casa and os.access(os.path.join(casa, "bin", p), os.X_OK))}
+            if shutil.which(p) or any(c and os.access(os.path.join(c, "bin", p), os.X_OK) for c in casas)}
 
 
 def motores_propuestos(gpus, programas):
@@ -359,18 +476,17 @@ def texto_local(nombre, cpus, gpus, host=None, amber=(None, None), conda=None, e
         l += ["# FILL IN: no Amber found here (AMBERHOME, or pmemd.cuda, pmemd or sander in the PATH)",
               '# module amber = source "/opt/amber24/amber.sh"']
     if entornos.get("mol"):
-        l.append(f'module python = source "{_con_home(conda)}/etc/profile.d/conda.sh" && conda activate '
-                 f'"{_con_home(entornos["mol"])}"')
+        l.append(f"module python = {_activar(conda, entornos['mol'])}")
     else:
         l += ["# FILL IN: the line that gives the analyses a python3 with numpy, scipy and matplotlib (the conda",
-              "# environment of environment.yml: conda env create -f environment.yml)",
+              "# environment of makep install)",
               "# module python = source \"$HOME/miniforge3/etc/profile.d/conda.sh\" && conda activate makep"]
     l += ["", "[software]", "# conda (Miniforge) of the jobs that activate an environment"]
     l += [f"miniforge = {_con_home(conda)}"] if conda else ["# FILL IN: no conda found in this account",
                                                             "# miniforge = $HOME/miniforge3"]
     l.append("# the environment of makep system: pdb2pqr and PROPKA (environment.yml has them)")
     l += [f"env mol = {_con_home(entornos['mol'])}"] if entornos.get("mol") else [
-        "# FILL IN: no environment makep or mol found (conda env create -f environment.yml)",
+        "# FILL IN: no environment makep or mol found (makep install makes it)",
         "# env mol = $HOME/miniforge3/envs/makep"]
     l.append("# the conda environment with fpocket 4 (mdpocket) of makep submit-pockets")
     l.append(f"fpocket_env = {_con_home(entornos['fpocket_env'])}" if entornos.get("fpocket_env") else
@@ -457,12 +573,17 @@ def init(args):
         print("sinfo did not answer or has no partitions: makep site init reads the queues from SLURM. Start from "
               "sites/example.conf instead (makep runs on the login node of a SLURM cluster)")
         return 1
+    particiones, fuera = probar_particiones(particiones, todas=bool(args.partitions))
     _, config_slurm = _salida(["scontrol", "show", "config"])
+    memorias = mem_particiones(_salida(["scontrol", "show", "partition"])[1])
+    for p in particiones:
+        p["mem_cpu"] = memorias.get(p["name"])
     conda, entornos = conda_aqui()
     modulos = modulos_aqui(["amber", "cuda"] if any(p["gpus"] for p in particiones) else ["amber"])
     elegir = nombre if ruta == sitio.CARPETA / f"{nombre}.conf" else str(ruta)
     from doctor import cuentas_usuario
-    texto = texto_perfil(nombre, particiones, host=None if args.no_host else socket.gethostname(), grupo=args.group,
+    texto = texto_perfil(nombre, particiones, grupo=args.group,
+                         host=None if args.no_host else host_entrada(socket.gethostname()),
                          scratch=args.scratch, mem_cpu=mem_por_cpu(config_slurm), modulos=modulos, conda=conda,
                          entornos=entornos, elegir=elegir, cuentas=sorted(cuentas_usuario() or []))
     error = comprobar_texto(texto)
@@ -476,6 +597,9 @@ def init(args):
     for p in particiones:
         print(f"  {p['name']}: {_nodos(len(p['nodes']))} of up to {p['cpus']} CPUs and {p['gpus'] or 'no'} GPUs, "
               f"--time up to {p['limit']}")
+    if fuera:
+        print("Left out, because your account cannot use them (sbatch --test-only): " + ", ".join(n for n, _ in fuera)
+              + ". --partitions writes the ones you say")
     pendientes = texto.split("[site]", 1)[1].count("FILL IN")
     if pendientes:
         print(f"Fill in the lines marked FILL IN ({pendientes}), and check the rest.")
@@ -491,7 +615,8 @@ def init_local(args, nombre, ruta):
     elegir = nombre if ruta == sitio.CARPETA / f"{nombre}.conf" else str(ruta)
     cpus = os.cpu_count() or 1
     programas = programas_aqui()
-    texto = texto_local(nombre, cpus, gpus, host=None if args.no_host else socket.gethostname(), amber=amber_aqui(),
+    texto = texto_local(nombre, cpus, gpus, host=None if args.no_host else socket.gethostname(),
+                        amber=amber_aqui(conda, entornos),
                         conda=conda, entornos=entornos, elegir=elegir, programas=programas)
     error = comprobar_texto(texto)
     if error:

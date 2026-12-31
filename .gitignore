@@ -1,3 +1,7 @@
+# Lo que hace makep install: el entorno de conda y, si no había ninguno, su conda
+/env/
+/conda/
+
 # Python
 __pycache__/
 *.py[cod]

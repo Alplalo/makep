@@ -10,10 +10,18 @@ need this appendix. makep also runs on one computer without SLURM ([](#install-l
 
 | Where | What |
 | --- | --- |
-| The login node | Python 3.7 or newer (makep uses only its standard library there), bash 4.2 or newer, GNU make, and the commands of SLURM: `sbatch`, `squeue` and `scancel`, and also `sinfo`, `sacct` and `sacctmgr` (the free CPUs and GPUs and the QOS limits of the menu, how the finished jobs ended, `makep site init` and `makep doctor`) |
-| The nodes | Amber as a module of the site: `pmemd.cuda` on a GPU (the equilibration and the production), `pmemd`, `sander.MPI` with `mpirun` (the minimization), `cpptraj` and `MMPBSA.py` (the analyses), `tleap`, `antechamber` and `parmchk2` (the system). Without GPUs, or without the MPI version of Amber, other programs of Amber ([](#install-engine)). `rsync` |
-| conda | Miniforge (or any conda) with the environment of `environment.yml`: the Python of the analyses (numpy, scipy, matplotlib) and of `makep system` (pdb2pqr and PROPKA) |
-| Optional | fpocket 4 (pockets), GROMACS (pca and amb2gro), Gaussian 16 (RESP charges of the ligands and QM models of the metal sites, otherwise AM1-BCC charges), ORCA (QM models of the metal sites), xTB 6.7.1 with xtb-python (the relaxation of the metal sites), and `packmol-memgen` and `MCPB.py` of Amber (membranes and metals) |
+| The login node | bash 4.2 or newer, GNU make, and the commands of SLURM: `sbatch`, `squeue` and `scancel`, and also
+  `sinfo`, `sacct` and `sacctmgr` (the free CPUs and GPUs and the QOS limits of the menu, how the finished jobs ended,
+  `makep site init` and `makep doctor`) |
+| The nodes | Amber as a module of the site: `pmemd.cuda` on a GPU (the equilibration and the production), `pmemd`,
+  `sander.MPI` with `mpirun` (the minimization), `cpptraj` and `MMPBSA.py` (the analyses), `tleap`, `antechamber` and
+  `parmchk2` (the system). Without GPUs, or without the MPI version of Amber, other programs of Amber
+  ([](#install-engine)). `rsync` |
+| conda | Miniforge or any other conda. `install.sh` makes the environment with it, and installs Miniforge if there is
+  none |
+| Optional | GROMACS (pca and amb2gro), Gaussian 16 (RESP charges of the ligands and QM models of the metal sites,
+  otherwise AM1-BCC charges), ORCA (QM models of the metal sites), xTB 6.7.1 with xtb-python (the relaxation of the
+  metal sites), and `packmol-memgen` and `MCPB.py` of Amber (membranes and metals) |
 
 ## The steps {#install-steps}
 
@@ -22,30 +30,46 @@ need this appendix. makep also runs on one computer without SLURM ([](#install-l
 **1. Copy makep** to a folder that every member of the group can read (a clone of its repository, or a copy). The path
 of that folder cannot have spaces.
 
-**2. Make the conda environment of the jobs**, once, on the login node:
+**2. Install it**, on the login node:
 
 ```bash
-$ conda env create -f <makep>/environment.yml
+$ bash <makep>/install.sh
 ```
 
-**3. Load makep**: add this line to your `~/.bashrc` and open a new terminal.
+It says what it does in each step, and it does not change what is already there, so it can be run again:
+
+- it looks for a conda (the one of the terminal, of your home or of a module of the cluster), or offers to install
+  Miniforge in `<makep>/conda`
+- it makes one conda environment in `<makep>/env` with the Python of makep and of its analyses, pdb2pqr, PROPKA and
+  fpocket, and with AmberTools if there is no Amber. It takes a few minutes and about 3 GB. The commands of makep also
+  run with this Python, so the one of the cluster can be older
+- it writes the site profile, the same as `makep site init`: one queue per partition of `sinfo`, with its nodes, the
+  CPUs of its biggest node, its GPUs and its time limit, the Amber and CUDA modules that `module avail` finds, and the
+  memory per CPU of `scontrol show config`. The profile takes the name of the cluster, or the one you give (`bash
+  <makep>/install.sh mycluster`)
+- it asks before it adds the line that loads makep to your `~/.bashrc`
+- it runs `makep doctor`, which says what is still missing
+
+`--dry-run` says all of it and does nothing. Once makep is loaded, `makep install` is the same command, and
+`makep install -h` has its options.
+
+These are not in the environment, because of their licences or because each cluster has its own: `pmemd` and
+`pmemd.cuda` of Amber (the dynamics on GPUs), Gaussian and ORCA. If the login node reaches the internet through a proxy,
+conda needs it in `~/.condarc` (`proxy_servers`), and makep in the `https_proxy` variable of the terminal (`makep system
+review` downloads from the PDB and UniProt).
+
+**3. Load makep** in the terminals of the other people of the group. Each one adds this line to `~/.bashrc` and opens a
+new terminal:
 
 ```bash
 source <makep>/prog_bash/makep.bash
 ```
 
-**4. Write the site profile** from what SLURM says:
-
-```bash
-$ makep site init mycluster
-```
-
-It makes one queue per partition of `sinfo`, with its nodes, the CPUs of its biggest node, its GPUs and its time
-limit, takes the Amber and CUDA modules that `module avail` finds, the memory per CPU of `scontrol show config` and the
-conda of your account with its environment `makep`, and writes `<makep>/sites/mycluster.conf` (or `./mycluster.conf`
-if that folder cannot be written, or where `--output` says). It never overwrites a profile. The first profile of a
-copy of makep becomes its default one: `makep site init` writes its name in `<makep>/sites/default`, which makep reads
-when `MAKEP_SITE` is not set.
+**4. The site profile** is `<makep>/sites/mycluster.conf`. The first profile of a copy of makep becomes its default one:
+its name goes to `<makep>/sites/default`, which makep reads when `MAKEP_SITE` is not set. `makep site init` writes
+another one (`./mycluster.conf` if that folder cannot be written, or where `--output` says) and never overwrites a
+profile. By hand, without `install.sh`, the environment is `conda env create -f <makep>/environment.yml`, and `makep
+site init mycluster` finds it.
 
 **5. Fill in the profile**: open it and fill in the lines marked `FILL IN`, what makep could not find, such as a module
 or the Python of the analyses, and delete the mark: `makep doctor` lists the lines that still have it. Check the rest,
@@ -82,12 +106,13 @@ the profile.
 
 ## On one computer, without SLURM {#install-local}
 
-On a workstation, makep runs its jobs on the computer itself: `scheduler = local` in `[site]`. The steps are the same as
-on a cluster, with two changes. In step 4, `makep site init mycomputer --local` writes a profile with one queue, this
-computer: its CPUs, the GPUs that `nvidia-smi -L` lists, the Amber of the terminal and the conda of your account.
-Without a GPU it also writes the program of Amber that runs the dynamics on the CPUs ([](#install-engine)). In step 7,
-`makep doctor` checks the CPUs and the GPUs of the profile and the programs of the dynamics against this computer
-instead of SLURM.
+On a workstation, makep runs its jobs on the computer itself: `scheduler = local` in `[site]`. The steps are the same
+as on a cluster, with two changes. In step 2, without `sinfo` (or with `--local`), `install.sh` writes a profile with
+one queue, this computer: its CPUs, the GPUs that `nvidia-smi -L` lists and the Amber of the terminal. Without one, it
+takes the AmberTools of the environment. AmberTools has no `pmemd`, and its `sander` uses one CPU, so it is enough to
+prepare a system and to analyse a trajectory, but not for a long simulation. Without a GPU it also writes the program
+of Amber that runs the dynamics on the CPUs ([](#install-engine)). In step 7, `makep doctor` checks the CPUs and the
+GPUs of the profile and the programs of the dynamics against this computer instead of SLURM.
 
 Each job goes to a queue of this computer, which starts it when the jobs it waits for have ended and it fits in the
 CPUs and GPUs of the queue. A job with a GPU gets one of `gpus` alone (in `CUDA_VISIBLE_DEVICES`). A job that does not
@@ -121,7 +146,7 @@ profile for a SLURM cluster with every key and what it does (the optional ones i
 | --- | --- |
 | `name` | The name of the site |
 | `scheduler` | Who runs the jobs: `slurm` (the default) or `local`, this computer without a scheduler ([](#install-local)) |
-| `host` | The machine where makep runs (the login node). Without it, any |
+| `host` | The machine where makep runs (the login node): one name, several, or a pattern (`login*`). Without it, any |
 | `group` | The start of the user names of the group: `makep queues` shows their jobs. Without it, your own jobs |
 | `groups` | The groups that share the nodes (`makep queues <group>`). Without it, `group` |
 | `account` | The SLURM account the jobs are charged to (`#SBATCH --account`). `makep queues` without a group shows the jobs of the account (`squeue -A`), and `makep doctor` checks that your user has it. Without it, the default account of each user. Not with `scheduler = local` |
@@ -132,7 +157,8 @@ profile for a SLURM cluster with every key and what it does (the optional ones i
   makep) or `off`. Without it, `~/.makep/makep.log` of each account. makep creates a shared log, and
   `makep_speeds.tsv` next to it, with the group of their folder and so that the group can write them. If one that was
   already there cannot be written, `makep doctor` says whose it is: that person runs `chmod g+w` on it |
-| `mem_per_cpu_gb` | The GB per CPU that SLURM gives a job without `--mem` (`DefMemPerCPU`): makep never asks for less |
+| `mem_per_cpu_gb` | The GB per CPU that SLURM gives a job without `--mem` (`DefMemPerCPU`): makep never asks for less.
+  Each job asks for the memory it needs, or for this if it is more. A queue can have its own (below) |
 | `gpu_min_mem_gb` | The GB of `--mem` of a job with a GPU, at least (`pmemd.cuda` needs about 10) |
 
 ### [users] and [user names]
@@ -160,10 +186,16 @@ One section per queue, in the order of the menu (the first is queue 1). The name
 | `env <name>` | A conda environment of this queue, used instead of the one of `[software]` (an analysis with a GPU and the CUDA of these nodes) |
 | `sbatch_extra` | More `#SBATCH` options for every job of the queue (the account to charge, a constraint), one per line |
 | `gpu_exclude` | The nodes whose GPUs fail: the jobs with a GPU do not go there |
+| `mem_per_cpu_gb`, `gpu_min_mem_gb` | The same keys of `[site]`, only for this queue. If its jobs run out of memory,
+  raise them: some clusters give less than the programs use, or limit the virtual memory of a job (`makep doctor -q`
+  says it), and a program with a GPU reserves more than it uses |
+| `cpus_as` | `tasks` if SLURM refuses `--ntasks=1 --cpus-per-task=2` with a GPU and takes the same CPUs as tasks.
+  `makep site init` and `makep doctor` find it with `sbatch --test-only`, which sends nothing |
 | `gpu_request` | How a job asks for its GPU (`--gpus=1`, `--gres=gpu:a100:1`). Without it, `--gres=gpu:1` |
 | `orca` | The lines of bash that prepare ORCA in the nodes of this queue |
-| `time_limit` | The longest `--time` of the partition: `2-00:00:00`, `12:00:00` or `48h`. Not `infinite`: for a
-  partition without a limit, the longest time you want to ask for. Without it, one day |
+| `time_limit` | The longest `--time` that SLURM accepts in this queue: `2-00:00:00`, `12:00:00` or `48h`. The QOS can
+  allow less than the partition (`makep doctor` says it). Not `infinite`: for a partition without a limit, the
+  longest time you want to ask for. Without it, one day |
 | `cpus_per_node` | The CPUs of each node, of the biggest one if they differ (every job asks for one node). With SLURM it is required (`sinfo -p <partition> -o %c` gives it). In the local mode, the CPUs that the jobs use at the same time (without it, all of this computer) |
 | `gpus` | Only in the local mode: the GPUs that the jobs use, by their number in `nvidia-smi -L`, one job each. Without it, none |
 | `md_engine` | The program of Amber of the equilibration and the production in this queue: `pmemd.cuda` (on one GPU, the default), `pmemd.MPI` or `sander.MPI` (on the CPUs, with mpirun), `pmemd` or `sander` (on one CPU) ([](#install-engine)) |

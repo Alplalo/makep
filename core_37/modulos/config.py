@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 import errno
+import math
 import os
 import re
 import stat
@@ -892,17 +893,28 @@ def tiempo_job(queue_config, pedido=None, defecto=None):
 MEM_POR_CPU_SLURM = _SITIO["MEM_POR_CPU_SLURM"]
 
 
-def mem_job(job_config, n_cpus=None, pedida=None, gpu=False):
+def mem_por_cpu(cola=None):
+    """GB por CPU que makep pide como poco en esa cola: su mem_per_cpu_gb o el de [site]"""
+    return (cola or {}).get("mem_por_cpu", MEM_POR_CPU_SLURM)
+
+
+def mem_gpu(cola=None):
+    """GB que pide como poco un job con GPU en esa cola: su gpu_min_mem_gb o el de [site]"""
+    return math.ceil((cola or {}).get("gpu_min_mem", GPU_BASE_MEM_GB))
+
+
+def mem_job(job_config, n_cpus=None, pedida=None, gpu=False, cola=None):
     """GB de --mem: la pedida o la del job (mem + mem_por_cpu × CPUs, mínimo lo de SLURM por CPU). Con GPU, nunca menos
     de GPU_BASE_MEM_GB (antes un job con GPU pedía siempre GPU_BASE_MEM_GB, sin mirar su mem ni --mem: uno que carga
-    frames se quedaba corto)"""
+    frames se quedaba corto). cola: la suya, que puede tener otros mínimos. Lo que
+    necesita el job se pide siempre: SLURM, sin --mem, puede dar menos de lo que gasta"""
     if pedida:
         mem = int(pedida)
     else:
         n = n_cpus or job_config.get("n_cpus", 1)
         defecto = job_config.get("mem", 4) + job_config.get("mem_por_cpu", 0) * n
-        mem = int(max(defecto, MEM_POR_CPU_SLURM * n))
-    return max(GPU_BASE_MEM_GB, mem) if gpu else mem
+        mem = int(max(defecto, mem_por_cpu(cola) * n))
+    return max(mem_gpu(cola), mem) if gpu else mem
 
 
 MODOS_GPU = ("opcional", "siempre")
@@ -1049,10 +1061,10 @@ def motor_min(queue_config):
     return queue_config.get("min_engine", "sander.MPI")
 
 
-def mem_md(motor):
+def mem_md(motor, cola=None):
     """GB de --mem de la equilibración o la producción con ese motor (motor_md): con la GPU, GPU_BASE_MEM_GB; en
     CPUs, lo de la minimización (8, o lo que da SLURM por CPU si es más)"""
-    return GPU_BASE_MEM_GB if motor["gpu"] else max(8, MEM_POR_CPU_SLURM * motor["procesos"])
+    return mem_gpu(cola) if motor["gpu"] else max(8, int(mem_por_cpu(cola) * motor["procesos"]))
 
 
 # La entrada de grupos de las restricciones posicionales (título, peso, ATOM..., END) va en los .in de makep tras una
@@ -1182,12 +1194,29 @@ LINEAS_CUENTA = [
     "fi"]
 
 
+# El entorno de conda que hace makep install, dentro de esta copia de makep
+ENTORNO_INSTALADO = PROG_ROOT / "env"
+
+
+def lineas_python():
+    """Con el entorno de makep install, los jobs no leen los paquetes de ~/.local (pip install --user): Python los pone
+    delante de los del entorno, y un numpy 1 de la cuenta rompía el SciPy de makep. Sin él, nada: el Python del perfil
+    puede contar con ellos"""
+    return ["export PYTHONNOUSERSITE=1"] if (ENTORNO_INSTALADO / "bin" / "python3").exists() else []
+
+
 def cabecera_sbatch(nombre, salida, error, queue_config, qos_name, tiempo, tareas=1, cpus_por_tarea=1, mem_gb=None,
                     gpu=False, dependencia=None):
     """El principio de los guiones que envía makep (análisis, min, eq, prod, system): las líneas #SBATCH, en el mismo
     orden en todos, y las extra de la cola (sbatch_extra_lines; con GPU, sin los nodos de gpu_exclude), y detrás HOME y
     USER si el nodo no los da (LINEAS_CUENTA) y las variables de makep (lineas_entorno). Sin mem_gb no se pide memoria
     (SLURM da ~2 GB por CPU). dependencia: 'afterok:123:124' (si falla, el job se cancela solo)"""
+    # cpus_as = tasks: un cluster que reparte los nodos por tareas rechaza --ntasks=1 --cpus-per-task=2 con una GPU, y
+    # acepta las mismas CPUs como dos tareas. El job sigue siendo un proceso: lee sus CPUs de SLURM_CPUS_PER_TASK
+    en_tareas = queue_config.get("cpus_as") == "tasks" and tareas == 1 and cpus_por_tarea > 1
+    suyas = [f"export SLURM_CPUS_PER_TASK={cpus_por_tarea}"] if en_tareas else []
+    if en_tareas:
+        tareas, cpus_por_tarea = cpus_por_tarea, 1
     lineas = ["#!/bin/bash", "", f"#SBATCH --job-name={nombre}", f"#SBATCH --output={salida}",
               f"#SBATCH --error={error}", f"#SBATCH --ntasks={tareas}", f"#SBATCH --cpus-per-task={cpus_por_tarea}",
               "#SBATCH --nodes=1"]
@@ -1206,7 +1235,7 @@ def cabecera_sbatch(nombre, salida, error, queue_config, qos_name, tiempo, tarea
         lineas += [f"#SBATCH --dependency={dependencia}", "#SBATCH --kill-on-invalid-dep=yes"]
     lineas.append("#SBATCH --export=NONE")
     lineas += sbatch_extra_lines(queue_config, gpu=gpu)
-    return "\n".join(lineas + LINEAS_CUENTA + lineas_entorno()) + "\n"
+    return "\n".join(lineas + LINEAS_CUENTA + lineas_entorno() + suyas + lineas_python()) + "\n"
 
 
 def lineas_scratch():

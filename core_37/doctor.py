@@ -39,7 +39,7 @@ RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ / "core_37"))
 sys.path.insert(0, str(RAIZ / "prog_jobs"))
 
-from modulos import sitio  # noqa: E402
+from modulos import prueba_envio, sitio  # noqa: E402
 
 OK, AVISO, FALLA = "ok", "warn", "FAIL"
 MARCAS = {OK: "[ok]   ", AVISO: "[warn] ", FALLA: "[FAIL] "}
@@ -155,6 +155,55 @@ def comprobar_cola(cola, particiones, qos_slurm, qos_defecto):
     if niveles and qos_defecto not in niveles:
         res.append((AVISO, f"{q} has no qos {qos_defecto} (default_qos of [site]): its jobs ask for no QOS unless "
                            "--qos says another one"))
+    return res
+
+
+# un rechazo que depende de cómo está el cluster ahora, y no de lo que pide el job
+PASAJERO = re.compile(r"down|drain|reserv|unable to contact|try again|temporar", re.I)
+
+
+def comprobar_envios(colas, con_gpu, qos_defecto, probar=prueba_envio.probar):
+    """[(nivel, texto)] de lo que contesta SLURM a los jobs de makep en cada cola, sin enviarlos (sbatch --test-only):
+    uno con la GPU en las que tienen (con_gpu, los nombres de sus particiones) y uno sin ella, y el que vale, con el
+    time_limit de la cola. Con el rechazo, qué cambiar en el perfil"""
+    from modulos.config import cabecera_sbatch, mem_gpu, motor_md, nombre_corto, nombre_qos
+    res = []
+    for cola in colas.values():
+        q, aceptados, vale = f"[queue {nombre_corto(cola)}]", [], None
+        for gpu in ([True] if cola["name"] in con_gpu and motor_md(cola)["gpu"] else []) + [False]:
+            que = "a job with a GPU" if gpu else "a job on CPUs"
+
+            def pide(c, gpu=gpu, tiempo="0:20:00"):
+                return probar(cabecera_sbatch("makep_test", "/dev/null", "/dev/null", c, nombre_qos(c, qos_defecto),
+                                              tiempo, cpus_por_tarea=2, mem_gb=mem_gpu(c) if gpu else 8, gpu=gpu)
+                              + "true\n")
+            bien, motivo = pide(cola)
+            if bien is None:
+                return res + [(AVISO, f"sbatch --test-only did not work ({motivo}): it is not known if SLURM accepts "
+                                      "the jobs of makep")]
+            if bien:
+                aceptados.append(que)
+                vale = vale or pide
+            elif prueba_envio.sin_acceso(motivo):
+                res.append((FALLA, f"{q} your account cannot send jobs to {cola['name']} ({motivo}): another account "
+                                   "in [site], or delete this queue from the profile"))
+                break
+            elif cola.get("cpus_as") != "tasks" and pide(dict(cola, cpus_as="tasks"))[0]:
+                res.append((FALLA, f"{q} SLURM refuses {que} ({motivo}) and accepts it with its CPUs as tasks: add "
+                                   "cpus_as = tasks to this queue"))
+            else:
+                # sin GPU, en una cola de GPUs que solo las da con ellas: los análisis van a otra
+                nivel = AVISO if PASAJERO.search(motivo) or (not gpu and aceptados) else FALLA
+                res.append((nivel, f"{q} SLURM refuses {que} ({motivo})"))
+        if aceptados:
+            res.append((OK, f"{q} SLURM accepts {' and '.join(aceptados)} of makep (sbatch --test-only: nothing is "
+                            "sent)"))
+            limite = cola.get("time_limit", "1-00:00:00")
+            tiempo = prueba_envio.tiempo_aceptado(limite, lambda t, c=cola, vale=vale: vale(c, tiempo=t)[0])
+            if tiempo != limite:
+                res.append((FALLA, f"{q} time_limit = {limite}, and SLURM refuses a job that long although the "
+                                   "partition may allow it (a limit of the QOS): makep prod asks for it. "
+                                   + (f"It accepts time_limit = {tiempo}" if tiempo else "Set a shorter time_limit")))
     return res
 
 
@@ -303,11 +352,12 @@ def comprobar_maquina(cargado):
     res = []
     aqui = socket.gethostname()
     host = cargado["HOST"]
-    if host and host != aqui:
+    if not sitio.en_host(host, aqui):
         res.append((FALLA, f"[site] host = {host}, and this machine is {aqui}: makep only runs on {host}. If this "
                            f"is another cluster, {NUEVO_PERFIL}"))
     else:
-        res.append((OK, f"host {aqui}" + ("" if host else " (the profile has no host: any machine)")))
+        cual = "" if host == aqui else f" ({host})" if host else " (the profile has no host: any machine)"
+        res.append((OK, f"host {aqui}{cual}"))
     usuario = os.environ.get("USER", "")
     if cargado["USUARIOS_PERMITIDOS"] and usuario not in cargado["USUARIOS_PERMITIDOS"]:
         res.append((FALLA, f"[users] allowed of the profile does not have your account ({usuario or 'no USER'})"))
@@ -474,12 +524,13 @@ def guion_nodo(cola, qos_name, gpu=False):
     Amber, y Gaussian, resp, ORCA y xTB si el perfil los da). Cada parte en una subshell con sus módulos, como el job
     que la usa. HOME y USER, los del entorno con que empezó el proceso (/proc/$$/environ): la cabecera ya los ha puesto
     (config.LINEAS_CUENTA)"""
-    from modulos.config import (GAUSSIAN, GPU_BASE_MEM_GB, MINIFORGE_HOME, MODULO_RESP, MOL_ENV_PATH, ORCA, XTB,
-                                FPOCKET_ENV, cabecera_sbatch, lineas_scratch, modulo_amber, nombre_corto)
+    from modulos.config import (GAUSSIAN, MINIFORGE_HOME, MODULO_RESP, MOL_ENV_PATH, ORCA, XTB, FPOCKET_ENV,
+                                cabecera_sbatch, lineas_scratch, mem_gpu, modulo_amber, nombre_corto)
+    mem_gb = mem_gpu(cola) if gpu else 4
     q = f"[queue {nombre_corto(cola)}]"
     mods = cola.get("modules") or {}
     lineas = [cabecera_sbatch("makep_doctor", "makep_doctor_%j.out", "makep_doctor_%j.out", cola, qos_name,
-                              "00:20:00", mem_gb=GPU_BASE_MEM_GB if gpu else 4, gpu=gpu).rstrip("\n"), "",
+                              "00:20:00", mem_gb=mem_gb, gpu=gpu).rstrip("\n"), "",
               "# makep doctor -q: what the jobs of makep find on a node of this queue (written by core_37/doctor.py)",
               "fallos=0",
               'ok() { echo "  [ok]   $*"; }',
@@ -513,6 +564,13 @@ def guion_nodo(cola, qos_name, gpu=False):
               'account (HOME $HOME, USER ${USER:-not found}). The administrators of the cluster should know it"',
               'else ok "the node starts the jobs with HOME ($HOME) and USER ($USER)"; fi',
               "source /etc/profile", "",
+              'echo; echo "What SLURM gave to the job"',
+              f'ok "${{SLURM_CPUS_ON_NODE:-?}} CPUs, and {mem_gb} GB of memory (--mem)"',
+              "virtual=$(ulimit -v)",
+              'if [ "$virtual" != unlimited ]; then aviso "this node limits the virtual memory of the job to '
+              f'$((virtual / 1048576)) GB, and it asked for {mem_gb}. The programs with a GPU reserve more than they '
+              'use, and one can stop although the memory is not full: then raise gpu_min_mem_gb (or mem_per_cpu_gb, or '
+              '--mem of the job) in this queue of the site profile"; fi', "",
               'echo; echo "The folder where each job works (scratch of [site])"',
               lineas_scratch()]
     lineas += ['if touch "$SCRATCH_DIR/makep_doctor" 2>/dev/null; then',
@@ -588,11 +646,22 @@ def gpus_nvidia():
     return [linea.split(":")[0].split()[1] for linea in texto.splitlines() if linea.startswith("GPU ")]
 
 
-def comprobar_local(cola, cpus_aqui=None, gpus_aqui=False, que_hay=shutil.which):
+def donde_con_amber(cola):
+    """La función programa -> su ruta, o None, como la ve un job de la cola local: con el PATH de esta terminal detrás
+    de la línea de module amber del perfil"""
+    linea = cola.get("modules", {}).get("amber")
+    if not linea:
+        return shutil.which
+    _, texto = _salida(["bash", "-c", f'{linea}\necho; echo "MAKEP_PATH=$PATH"'], timeout=60)
+    path = next((x.split("=", 1)[1] for x in reversed((texto or "").splitlines()) if x.startswith("MAKEP_PATH=")), None)
+    return lambda programa: shutil.which(programa, path=path)
+
+
+def comprobar_local(cola, cpus_aqui=None, gpus_aqui=False, que_hay=None):
     """[(nivel, texto)] de la cola del modo local frente a este ordenador: sus CPUs (cpus_per_node, no más de las
     que hay), sus GPUs (gpus, las que da nvidia-smi -L; sin ellas, la dinámica en CPUs si md_engine lo dice) y los
     programas de la dinámica (programas_dinamica: los jobs corren aquí, con este entorno). gpus_aqui: la lista de
-    gpus_nvidia (False: mirarla). que_hay: dónde está una orden (shutil.which)"""
+    gpus_nvidia (False: mirarla). que_hay: dónde está una orden (donde_con_amber)"""
     from modulos.config import motor_md
     res = []
     cpus_aqui = cpus_aqui or os.cpu_count() or 1
@@ -617,6 +686,7 @@ def comprobar_local(cola, cpus_aqui=None, gpus_aqui=False, que_hay=shutil.which)
                            "numbers of GPUs that are there"))
     else:
         res.append((OK, f"GPU {', '.join(gpus)} for the jobs of makep (one job each), of the {len(hay)} of nvidia-smi"))
+    que_hay = que_hay or donde_con_amber(cola)
     for programa, nivel, para in programas_dinamica(cola):
         donde = que_hay(programa)
         res.append((OK, f"{programa}: {donde}") if donde else (nivel, f"{programa} is not in the PATH ({para})"))
@@ -676,6 +746,10 @@ def main(argv=None):
         if qos_slurm is None and any(c.get("qos") for c in QUEUES.values()):
             colas.append((AVISO, "sacctmgr did not answer: the QOS names of the profile are not checked"))
         colas += comprobar_cuenta(cargado["ACCOUNT"], cuentas_usuario())
+        if rc == 0:
+            con_gpu = {p for p, nodos in leer_sinfo(sinfo).items() if any(g for _, g, _ in nodos.values())}
+            colas += comprobar_envios({k: c for k, c in QUEUES.items() if c["name"] in leer_sinfo(sinfo)}, con_gpu,
+                                      QOS_DEFECTO)
         parte("The queues of the site profile against SLURM", colas)
     parte("The software of the jobs (as seen from here)", comprobar_software())
     if args.queue:

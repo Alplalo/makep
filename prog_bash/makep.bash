@@ -84,14 +84,18 @@ makep() {
         makep "$@"
         return
     fi
-    # makep doctor y makep site, sin make y en cualquier máquina: dicen qué falta (make, SLURM, un perfil de otro
+    # makep doctor, install y site, sin make y en cualquier máquina: dicen qué falta (make, SLURM, un perfil de otro
     # host) y hacen el perfil de un cluster nuevo
     if [[ "$1" == "doctor" ]]; then
-        python3 "$_MAKEP_ROOT/core_37/doctor.py" "${@:2}"
+        "$(_makep_python)" "$_MAKEP_ROOT/core_37/doctor.py" "${@:2}"
+        return
+    fi
+    if [[ "$1" == "install" ]]; then
+        bash "$_MAKEP_ROOT/install.sh" "${@:2}"
         return
     fi
     if [[ "$1" == "site" ]]; then
-        python3 "$_MAKEP_ROOT/core_37/perfil_sitio.py" "${@:2}"
+        "$(_makep_python)" "$_MAKEP_ROOT/core_37/perfil_sitio.py" "${@:2}"
         return
     fi
     # make parte por los espacios la ruta de su Makefile (MAKEFILE_LIST), la dada o la de verdad si es un enlace: con
@@ -126,7 +130,7 @@ makep() {
     fi
     local host
     host="$(_makep_del_perfil site host)"
-    if [[ -n "$host" && "$HOSTNAME" != "$host" ]]; then
+    if ! _makep_en_host "$host"; then
         echo "It can only be run on $host (host of the site profile $(_makep_perfil): MAKEP_SITE chooses another)." \
              "makep doctor: what is missing"
         return 1
@@ -136,7 +140,7 @@ makep() {
     # de input() ("(Num + Enter): $") por stderr cuando no es un terminal, y grep la retiene hasta el
     # siguiente salto de línea: el menú funcionaba pero no se veía la pregunta
     if [[ -z "$1" || "$1" == "core" ]]; then
-        python3 "$_MAKEP_ROOT/core_37/core.py"
+        "$(_makep_python)" "$_MAKEP_ROOT/core_37/core.py"
         return
     fi
 

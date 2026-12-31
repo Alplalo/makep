@@ -45,7 +45,7 @@ _makep_colas() {
 _makep_mis_jobs() {
     # Los ids de tus jobs en cola o corriendo: los de squeue, o los de la cola local (scheduler = local en el perfil)
     if [[ $(_makep_del_perfil site scheduler | tr '[:upper:]' '[:lower:]') == local ]]; then
-        python3 "$_MAKEP_ROOT/core_37/modulos/cola_local.py" --ids 2>/dev/null
+        "$(_makep_python)" "$_MAKEP_ROOT/core_37/modulos/cola_local.py" --ids 2>/dev/null
     else
         squeue -h -u "$USER" -o %i 2>/dev/null
     fi
@@ -59,12 +59,13 @@ _makep_jobs() {
 
 _makep_opciones_job() {
     local job="$1"
-    local -a ayuda=(python3 "$_MAKEP_ROOT/core_37/submit_job.py" "$job" -h)
+    local -a ayuda=("$(_makep_python)" "$_MAKEP_ROOT/core_37/submit_job.py" "$job" -h)
     # un comando (prod, replicas, system, min, landscape...): el -h del script de su receta del Makefile (antes una
     # lista aquí: un comando nuevo con opciones había que añadirlo en dos sitios del Tab)
     local script
     script=$(_makep_receta "$job" 2> /dev/null | grep -oE 'core_37/[a-z_]+\.py' | head -n 1)
-    [[ -n "$script" && "$script" != "core_37/submit_job.py" ]] && ayuda=(python3 "$_MAKEP_ROOT/$script" -h)
+    [[ -n "$script" && "$script" != "core_37/submit_job.py" ]] && ayuda=("$(_makep_python)" "$_MAKEP_ROOT/$script" -h)
+    [[ "$job" == install ]] && ayuda=(bash "$_MAKEP_ROOT/install.sh" -h)
     # Si se han copiado .py nuevos (opciones nuevas), la caché se vacía: si no, hasta abrir otra terminal
     # el Tab seguía enseñando las opciones de antes (p.ej. faltaba --mas en prod)
     local firma
@@ -130,7 +131,8 @@ _makep_complete() {
         job="${target#submit-}"
         job="${job//-/_}"
     elif [[ "$target" == "prod" || "$target" == "pipeline" || "$target" == "replicas" || "$target" == "system" \
-            || "$target" == "min" || "$target" == "landscape" || "$target" == "doctor" || "$target" == "site" ]]; then
+            || "$target" == "min" || "$target" == "landscape" || "$target" == "doctor" || "$target" == "site" \
+            || "$target" == "install" ]]; then
         job="$target"
         # makep system <Tab>: la acción; makep system review <Tab>: el PDB
         if [[ "$target" == "system" && "$actual" != -* ]]; then
@@ -212,7 +214,7 @@ _makep_complete() {
         --range|--tramo)    # ejemplos; también vale 500-1100ns, 500ns-, 20000-40000 (frames)
             COMPREPLY=($(compgen -W "all 25% 50% 75%" -- "$actual")); return ;;
         --ligand|--ligando)  # los ligandos del top de esta carpeta, con el mismo criterio que el job
-            COMPREPLY=($(compgen -W "$(python3 -c "import sys; sys.path.insert(0, '$_MAKEP_ROOT/core_37')
+            COMPREPLY=($(compgen -W "$("$(_makep_python)" -c "import sys; sys.path.insert(0, '$_MAKEP_ROOT/core_37')
 from modulos.validar_envio import fichas_ligandos_carpeta; print(' '.join(fichas_ligandos_carpeta()))" 2>/dev/null)" \
                 -- "$actual")); return ;;
     esac

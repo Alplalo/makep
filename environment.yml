@@ -1,17 +1,20 @@
-# The conda environment of the jobs of makep: the Python of the analyses (numpy, scipy, matplotlib) and of makep
-# system (pdb2pqr and PROPKA, the versions makep is tested with). Make it once, on the login node:
+# The conda environment of makep: the Python of the analyses (numpy, scipy, matplotlib), pdb2pqr and PROPKA for makep
+# system (the versions makep is tested with) and fpocket (mdpocket, for makep submit-pockets).
+#
+#     bash install.sh
+#
+# makes it in the folder of makep (env/), with AmberTools if there is no Amber, and writes the site profile. By hand:
 #
 #     conda env create -f environment.yml
 #
-# and makep site init finds it (envs/makep of your conda) and writes it in the site profile, as the environment of
-# makep system (env mol) and as the Python of the analyses (module python of each queue). makep doctor checks it.
+# and makep site init finds it (the environment makep of your conda) and writes it in the site profile, as the
+# environment of makep system (env mol), as the Python of the analyses (module python of each queue) and as fpocket_env.
+# makep doctor checks it.
 #
 # Amber (pmemd.cuda, pmemd, sander.MPI, cpptraj, tleap, antechamber, MMPBSA.py) is not here: it comes from the
 # module of the site (module amber of each queue), the same version for every step of a project.
 #
-# Optional, each in an environment of its own (makep doctor says which ones the site profile gives):
-#   fpocket 4 (mdpocket, the default engine of makep submit-pockets):  conda create -n fpocket -c conda-forge fpocket
-#       and in [software] of the profile: fpocket_env = $HOME/miniforge3/envs/fpocket
+# Optional (makep doctor says which ones the site profile gives):
 #   xTB 6.7.1 (the relaxation of the metal sites):      conda create -n xtb -c conda-forge xtb=6.7.1 xtb-python
 #       numpy typing_extensions, and in [xtb] of the profile: python = $HOME/miniforge3/envs/xtb/bin/python
 #   GROMACS (makep submit-pca and amb2gro): its module in the profile (module gromacs of each queue)
@@ -24,6 +27,7 @@ dependencies:
   - scipy
   - matplotlib
   - rsync
+  - fpocket
   - pip
   - pip:
       - pdb2pqr==3.7.1

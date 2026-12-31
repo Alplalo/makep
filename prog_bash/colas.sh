@@ -25,7 +25,7 @@ fi
 source "$(dirname "${BASH_SOURCE[0]}")/perfil.sh"
 # El modo local (scheduler = local en el perfil): los jobs de la cola de este ordenador (core_37/modulos/cola_local.py)
 if [[ $(_makep_del_perfil site scheduler | tr '[:upper:]' '[:lower:]') == local ]]; then
-    exec python3 "$_MAKEP_ROOT/core_37/modulos/cola_local.py" --list
+    exec "$(_makep_python)" "$_MAKEP_ROOT/core_37/modulos/cola_local.py" --list
 fi
 # la cuenta del perfil (account), si no se da un grupo: los jobs que se le cargan, de quien sean
 CUENTA=""

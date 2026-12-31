@@ -1,5 +1,21 @@
 makep: release notes
 
+0.10.0
+  - makep install (the first time, bash install.sh) installs makep with one command: a conda environment in
+    the folder of makep with its Python, pdb2pqr, PROPKA and fpocket (and AmberTools if there is no Amber),
+    the site profile and the line of ~/.bashrc, which it asks about first.
+  - makep site init tries a small job in each partition with sbatch --test-only, which sends nothing. It
+    leaves out the partitions that your account cannot use, and writes the longest time that SLURM accepts
+    and how it wants the CPUs of a job (cpus_as). makep doctor says what SLURM answers to the jobs of makep
+    in each queue, and what to change in the profile.
+  - Each queue can have its own memory: mem_per_cpu_gb and gpu_min_mem_gb in its [queue]. makep doctor -q
+    warns when a node limits the virtual memory of the jobs.
+  - host in the profile can be several names or a pattern (login*), for clusters with several login nodes.
+  - makep replicas says at the end when the production of a replica did not go into the queue, with the
+    command to submit it.
+  - makep site init finds the environment of makep also when conda keeps it on another disk, and makep
+    system review says how to set the proxy of the cluster when a PDB cannot be downloaded.
+
 0.9.1
   With a site profile without conda, makep submit-<job>, makep pipeline and their help work. Only the job
   that needs the missing environment (protonation) stops, and it says which one.

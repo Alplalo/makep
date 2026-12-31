@@ -15,6 +15,7 @@ dice sites/default (lo escribe makep site init si no está). config.ENTORNO_JOBS
 (--export=NONE no la pasa), que cargan config.py: lo mismo en los nodos."""
 
 import configparser
+import fnmatch
 import os
 import re
 from pathlib import Path
@@ -96,7 +97,8 @@ _CLAVES = {
     "users": ({"allowed"}, ()),
     "user names": None,
     "queue": ({"partition", "description", "auto_priority", "nodes", "sbatch_extra", "gpu_exclude", "gpu_request",
-               "orca", "time_limit", "cpus_per_node", "gpus", "md_engine", "md_cpus", "min_engine", "gpu_speed"},
+               "orca", "time_limit", "cpus_per_node", "gpus", "md_engine", "md_cpus", "min_engine", "gpu_speed",
+               "mem_per_cpu_gb", "gpu_min_mem_gb", "cpus_as"},
               ("qos", "module", "env", "default")),
     "software": ({"miniforge", "resp_module", "fpocket_env"}, ("env",)),
     "gaussian": ({"init", "cpus", "mem_gb", "time"}, ()),
@@ -139,6 +141,23 @@ def _entero(seccion, clave, ruta):
         return int(seccion[clave])
     except ValueError:
         raise ErrorPerfil(f"{ruta}: [{seccion.name}] {clave} has to be a whole number ({seccion[clave]})")
+
+
+def _gb(seccion, clave, ruta):
+    """Una memoria en GB, con decimales si hace falta (1900 MB por CPU son 1.85): entera si lo es"""
+    try:
+        valor = float(seccion[clave])
+    except ValueError:
+        valor = 0
+    if not 0 < valor < float("inf"):
+        raise ErrorPerfil(f"{ruta}: [{seccion.name}] {clave} has to be a number of GB ({seccion[clave]})")
+    return int(valor) if valor == int(valor) else valor
+
+
+def en_host(host, maquina):
+    """Si makep corre en esa máquina según host de [site]: uno o varios nombres, o patrones (login*); vacío, en todas.
+    prog_bash/perfil.sh tiene la misma regla (_makep_en_host)"""
+    return not host.split() or any(fnmatch.fnmatchcase(maquina, h) for h in host.split())
 
 
 def _si_no(seccion, clave, ruta):
@@ -294,6 +313,13 @@ def _cola(seccion, ruta, local=False):
         cola["gpu_exclude"] = _lista(seccion["gpu_exclude"])
     if "gpu_request" in seccion:
         cola["gpu_request"] = seccion["gpu_request"]
+    # la memoria de esta cola, por encima de la de [site]: en un cluster cambia de una partición a otra
+    if "mem_per_cpu_gb" in seccion:
+        cola["mem_por_cpu"] = _gb(seccion, "mem_per_cpu_gb", ruta)
+    if "gpu_min_mem_gb" in seccion:
+        cola["gpu_min_mem"] = _gb(seccion, "gpu_min_mem_gb", ruta)
+    if "cpus_as" in seccion:  # cómo pide sus CPUs un job de una tarea (config.cabecera_sbatch)
+        cola["cpus_as"] = _uno_de(seccion, "cpus_as", ("cpus", "tasks"), ruta)
     # los entornos de conda propios de esta cola (los de un análisis con GPU, con el CUDA de sus nodos): ganan a los de
     # [software]. Siempre está, aunque sea vacío
     cola["entornos"] = {c.split(None, 1)[1]: seccion[c] for c in seccion
@@ -389,8 +415,8 @@ def cargar(ruta=None):
         # el clúster de origen); sin ninguno, None (el job no pide QOS: config.nombre_qos)
         "QOS_DEFECTO": qos_defecto or (niveles[-1] if niveles else None),
         "NIVELES_QOS": niveles,
-        "MEM_POR_CPU_SLURM": _entero(sitio, "mem_per_cpu_gb", ruta) if "mem_per_cpu_gb" in sitio else 2,
-        "GPU_BASE_MEM_GB": _entero(sitio, "gpu_min_mem_gb", ruta) if "gpu_min_mem_gb" in sitio else 10,
+        "MEM_POR_CPU_SLURM": _gb(sitio, "mem_per_cpu_gb", ruta) if "mem_per_cpu_gb" in sitio else 2,
+        "GPU_BASE_MEM_GB": _gb(sitio, "gpu_min_mem_gb", ruta) if "gpu_min_mem_gb" in sitio else 10,
         # dónde trabaja cada job (config.lineas_scratch): sin scratch, una carpeta suya en el TMPDIR del nodo
         "SCRATCH": sitio.get("scratch") or "${TMPDIR:-/tmp}",
         "SCRATCH_POR_JOB": _si_no(sitio, "scratch_per_job", ruta),

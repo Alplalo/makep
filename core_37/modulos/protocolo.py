@@ -13,7 +13,7 @@ import re
 import stat
 
 from modulos.config import (
-    MEM_POR_CPU_SLURM,
+    mem_por_cpu,
     motor_md,
     motor_min,
     mem_md,
@@ -196,7 +196,7 @@ def escribir_min(top, crd, n_cpus, queue_config, qos_name, nombre_job, mascara_h
         # --mem como todos los jobs: lo que da SLURM sin él, pero dicho (sander no pide más)
         f.write(cabecera_sbatch(nombre_job, "min.out", "min.err", queue_config, qos_name,
                                 tiempo_job(queue_config, defecto=TIEMPO_INPUTS["min"])[0], tareas=n_cpus,
-                                mem_gb=max(8, MEM_POR_CPU_SLURM * n_cpus)))
+                                mem_gb=max(8, int(mem_por_cpu(queue_config) * n_cpus))))
         f.write("\n# Load modules\nsource /etc/profile\n")
         f.write(f"{purgar_modulos(queue_config)}\n")
         f.write(f"{amber_module}\n\nexport OMP_NUM_THREADS=1\n\n")
@@ -418,7 +418,7 @@ def escribir_sub_eq(prefijo, top, min2, queue_config, qos_name, nombre_job, rest
     with open(SUB_EQ, "w") as f:
         f.write(cabecera_sbatch(nombre_job, "eq.out", "eq.err", queue_config, qos_name,
                                 tiempo_job(queue_config, defecto=estimado or TIEMPO_INPUTS["eq"])[0],
-                                tareas=motor["procesos"], mem_gb=mem_md(motor), gpu=motor["gpu"]))
+                                tareas=motor["procesos"], mem_gb=mem_md(motor, queue_config), gpu=motor["gpu"]))
         f.write("\n")
         f.write(linea_protocolo(protocolo, pasos))
         f.write(f"name={prefijo}\nTOP={top}\nMIN2={min2}\n\n")

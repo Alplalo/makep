@@ -3,13 +3,16 @@
 # Raíz del proyecto: carpeta donde está este Makefile (funciona con make -f /ruta/Makefile)
 PROG_ROOT := $(patsubst %/,%,$(dir $(realpath $(firstword $(MAKEFILE_LIST)))))
 
+# El Python de makep, como _makep_python (prog_bash/perfil.sh): MAKEP_PYTHON, el de makep install (env/) o el del PATH
+PYTHON := $(or $(MAKEP_PYTHON),$(wildcard $(PROG_ROOT)/env/bin/python3),python3)
+
 # Comando por defecto
 .DEFAULT_GOAL := core
 
 # Todos los comandos son .PHONY: si no, en una carpeta con un fichero o carpeta del mismo nombre (rN/ tiene prod/)
 # make lo daba por hecho ("make: 'prod' is up to date") y no hacía nada
 COMANDOS := core queues conf report compare landscape status updates pipeline system min replicas prod \
-	cancel submit-help help doctor site
+	cancel submit-help help doctor install site
 .PHONY: $(COMANDOS)
 
 # Las colas de los ejemplos de makep help: la primera y la segunda del perfil de sitio (con una sola, esa en los dos).
@@ -36,7 +39,7 @@ $(DETRAS): ; @:
 endif
 
 core:
-	@python3 $(PROG_ROOT)/core_37/core.py
+	@$(PYTHON) $(PROG_ROOT)/core_37/core.py
 
 # Jobs del grupo en las colas (antes "makep colas": makep.bash traduce los nombres antiguos)
 queues:
@@ -44,27 +47,27 @@ queues:
 
 # makep.conf de la carpeta: crea una plantilla o muestra lo que se aplica
 conf:
-	@python3 $(PROG_ROOT)/core_37/modulos/sim_config.py
+	@$(PYTHON) $(PROG_ROOT)/core_37/modulos/sim_config.py
 
 # Informe HTML (un solo fichero) con el estado y los resultados de esta carpeta
 report:
-	@python3 $(PROG_ROOT)/core_37/report.py
+	@$(PYTHON) $(PROG_ROOT)/core_37/report.py
 
 # Compara réplicas: makep compare R1/dyn R2/dyn ... (sin carpetas: busca las que tengan resultados de algún análisis)
 compare:
-	@python3 $(PROG_ROOT)/core_37/compare.py $(DETRAS) $(ARGS)
+	@$(PYTHON) $(PROG_ROOT)/core_37/compare.py $(DETRAS) $(ARGS)
 
 # El mapa conformacional común de varias réplicas, estados o proyectos (un job con todas): makep landscape [carpetas]
 # -q cpu. Sin carpetas, las réplicas del proyecto. Sin cola, qué entraría y lo que dice el que ya está hecho
 landscape:
-	@python3 $(PROG_ROOT)/core_37/landscape.py $(DETRAS) $(SUBMIT_OPTS)
+	@$(PYTHON) $(PROG_ROOT)/core_37/landscape.py $(DETRAS) $(SUBMIT_OPTS)
 
 status:
-	@python3 $(PROG_ROOT)/core_37/status.py
+	@$(PYTHON) $(PROG_ROOT)/core_37/status.py
 
 # Los jobs de esta carpeta y de las de debajo: los lista, y con --yes los cancela (makep cancel 123 124 --yes)
 cancel:
-	@python3 $(PROG_ROOT)/core_37/cancelar.py $(DETRAS) $(ARGS)
+	@$(PYTHON) $(PROG_ROOT)/core_37/cancelar.py $(DETRAS) $(ARGS)
 
 updates:
 	@cat $(PROG_ROOT)/core_37/updates.txt
@@ -72,18 +75,23 @@ updates:
 # Qué hay y qué falta para usar makep aquí (el perfil, esta máquina, las colas frente a SLURM, el software); con -q,
 # además un job que mira los nodos de esa cola. makep.bash lo llama sin make y en cualquier máquina
 doctor:
-	@python3 $(PROG_ROOT)/core_37/doctor.py $(if $(QUEUE),--queue $(QUEUE)) $(if $(QOS),--qos $(QOS)) $(ARGS)
+	@$(PYTHON) $(PROG_ROOT)/core_37/doctor.py $(if $(QUEUE),--queue $(QUEUE)) $(if $(QOS),--qos $(QOS)) $(ARGS)
+
+# El entorno de conda de makep (env/), el perfil de sitio y ~/.bashrc, y makep doctor. makep.bash lo llama sin make y
+# en cualquier máquina
+install:
+	@bash $(PROG_ROOT)/install.sh $(DETRAS) $(ARGS)
 
 # El perfil de sitio que se usa, o uno nuevo para este cluster desde sinfo: makep site init <nombre>, o la velocidad
 # medida de la dinámica en cada nodo y GPU: makep site speeds. makep.bash lo llama sin make y en cualquier máquina
 site:
-	@python3 $(PROG_ROOT)/core_37/perfil_sitio.py $(DETRAS) $(ARGS)
+	@$(PYTHON) $(PROG_ROOT)/core_37/perfil_sitio.py $(DETRAS) $(ARGS)
 
 # Submit jobs via CLI (no interactivo: nunca pregunta nada)
 # Variables: QUEUE (obligatoria salvo que esté en makep.conf o el job tenga la suya: "cola" de JOBS_CONFIG),
 # QOS=<nivel de qos del perfil> (default_qos), CPUS=N, AFTER=JOBID, ARGS="opciones extra del job"
 # La función makep (prog_bash/makep.bash) traduce "-q cpu --stride 10" a estas variables
-SUBMIT = @python3 $(PROG_ROOT)/core_37/submit_job.py
+SUBMIT = @$(PYTHON) $(PROG_ROOT)/core_37/submit_job.py
 SUBMIT_OPTS = $(if $(QUEUE),--queue $(QUEUE)) $(if $(QOS),--qos $(QOS)) $(if $(CPUS),--cpus $(CPUS)) $(if $(AFTER),--after $(AFTER)) $(ARGS)
 
 # makep submit-<job>: cualquier job de JOBS_CONFIG (core_37/modulos/config.py), con "-" en vez de "_"
@@ -99,23 +107,23 @@ pipeline:
 # Montar el sistema desde un PDB: makep system review 9mqy.pdb -q cpu / makep system build -q cpu
 # (antes "makep sistema revisar/montar": siguen valiendo)
 system:
-	@python3 $(PROG_ROOT)/core_37/sistema.py $(if $(QUEUE),--queue $(QUEUE)) $(if $(QOS),--qos $(QOS)) $(if $(CPUS),--cpus $(CPUS)) $(ARGS)
+	@$(PYTHON) $(PROG_ROOT)/core_37/sistema.py $(if $(QUEUE),--queue $(QUEUE)) $(if $(QOS),--qos $(QOS)) $(if $(CPUS),--cpus $(CPUS)) $(ARGS)
 
 # Minimización del sistema de 01_build en 02_min (espera al build si sigue en cola): makep min -q cpu
 min:
-	@python3 $(PROG_ROOT)/core_37/minimizacion.py $(SUBMIT_OPTS)
+	@$(PYTHON) $(PROG_ROOT)/core_37/minimizacion.py $(SUBMIT_OPTS)
 
 # Réplicas del sistema (r1, r2...): misma minimización, eq con otra semilla + producción. makep replicas -n 3 -q gpu
 replicas:
-	@python3 $(PROG_ROOT)/core_37/replicas.py $(if $(QUEUE),--queue $(QUEUE)) $(if $(QOS),--qos $(QOS)) $(ARGS)
+	@$(PYTHON) $(PROG_ROOT)/core_37/replicas.py $(if $(QUEUE),--queue $(QUEUE)) $(if $(QOS),--qos $(QOS)) $(ARGS)
 
 # Producción en bloques encadenados (1 GPU): makep prod -q gpu [--blocks 200] [--per-job N]
 prod:
-	@python3 $(PROG_ROOT)/core_37/prod.py $(if $(QUEUE),--queue $(QUEUE)) $(if $(QOS),--qos $(QOS)) $(if $(AFTER),--after $(AFTER)) $(ARGS)
+	@$(PYTHON) $(PROG_ROOT)/core_37/prod.py $(if $(QUEUE),--queue $(QUEUE)) $(if $(QOS),--qos $(QOS)) $(if $(AFTER),--after $(AFTER)) $(ARGS)
 
 # Opciones de un job: makep submit-help JOB=rmsd
 submit-help:
-	@python3 $(PROG_ROOT)/core_37/submit_job.py $(if $(JOB),$(JOB) -h,-h)
+	@$(PYTHON) $(PROG_ROOT)/core_37/submit_job.py $(if $(JOB),$(JOB) -h,-h)
 
 %:
 	@:
@@ -227,6 +235,11 @@ help:
 	@echo "                     simulation) or shows what applies"
 	@echo "-------------------------------------------------------------------"
 	@echo "makep updates      - Shows the release notes"
+	@echo "-------------------------------------------------------------------"
+	@echo "makep install      - Installs what makep needs: its conda environment"
+	@echo "                     (in the folder of makep), the site profile and"
+	@echo "                     the line of ~/.bashrc, and runs makep doctor."
+	@echo "                     The first time: bash <makep>/install.sh"
 	@echo "-------------------------------------------------------------------"
 	@echo "makep doctor       - What makep needs on this cluster and what is"
 	@echo "                     missing: the site profile, this machine, the"

@@ -6,6 +6,18 @@
 
 _MAKEP_ROOT="${_MAKEP_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 
+_makep_python() {
+    # El Python de makep: MAKEP_PYTHON, el del entorno que hace makep install (env/, en esta copia) o el python3 del
+    # PATH. El de un cluster puede ser más viejo que el 3.7 que pide makep
+    if [[ -n "${MAKEP_PYTHON:-}" ]]; then
+        printf '%s\n' "$MAKEP_PYTHON"
+    elif [[ -x "$_MAKEP_ROOT/env/bin/python3" ]]; then
+        printf '%s\n' "$_MAKEP_ROOT/env/bin/python3"
+    else
+        echo python3
+    fi
+}
+
 _makep_perfil() {
     # La ruta del perfil de sitio (exista o no: lo que falta lo dice config.py). Sin MAKEP_SITE, lo que dice
     # sites/default (su primera línea que no es un comentario); sin ninguno, nada
@@ -37,6 +49,20 @@ _makep_del_perfil() {
             r = substr($0, length(k) + 1)
             if (r ~ /^[ \t]*=/) { sub(/^[ \t]*=[ \t]*/, "", r); sub(/[ \t\r]+$/, "", r); print r; exit }
         }' "$perfil"
+}
+
+_makep_en_host() {
+    # _makep_en_host <host del perfil>: si makep corre en esta máquina (varios nombres o patrones, login*; vacío, en
+    # todas). La regla de sitio.en_host
+    local h
+    local -a hosts
+    read -ra hosts <<< "$1"
+    (( ${#hosts[@]} )) || return 0
+    for h in "${hosts[@]}"; do
+        # shellcheck disable=SC2053
+        [[ "$HOSTNAME" == $h ]] && return 0
+    done
+    return 1
 }
 
 _makep_colas_perfil() {

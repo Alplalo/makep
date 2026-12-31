@@ -15,17 +15,17 @@ makep proposes and explains, and you decide: what it chose is always written dow
 
 ## Install
 
-makep runs on the login node with Python 3.7 or newer (only its standard library), bash 4 and GNU make. The jobs need Amber or AmberTools on the nodes and a conda environment with the Python of the analyses (`environment.yml`).
+makep runs on the login node of a cluster, or on a Linux computer, with bash 4 and GNU make. One command installs the rest.
 
 ```bash
 git clone https://github.com/Alplalo/makep.git
-conda env create -f makep/environment.yml                    # the environment of the jobs, once
-echo "source $PWD/makep/prog_bash/makep.bash" >> ~/.bashrc    # and open a new terminal
-makep site init mycluster                                    # the site profile, from sinfo
-makep doctor                                                 # what is there and what is missing
+bash makep/install.sh        # --dry-run says what it would do. Then open a new terminal
+makep doctor                 # what is there and what is still missing
 ```
 
-What changes from one cluster to another (the queues, their QOS, the modules of the nodes, the conda of the jobs) is in one file, the site profile (`sites/<name>.conf`). `makep site init` writes it and marks what it could not find with `FILL IN`. With `--local` it writes the one of a computer without SLURM. `sites/example.conf` has every key with what it does, and the appendix "Installing makep on a cluster" of the manual has every step.
+`install.sh` makes one conda environment in the folder of makep, with the Python of the analyses, pdb2pqr, PROPKA and fpocket, and with AmberTools if there is no Amber. Then it writes the site profile and asks before it touches your `~/.bashrc`. The GPU dynamics need `pmemd.cuda`, which has its own licence and is not in conda, so it comes from the Amber of your cluster.
+
+What changes from one cluster to another (the queues, their QOS, the modules of the nodes, the conda of the jobs) is in one file, the site profile (`sites/<name>.conf`). `install.sh` writes it from what SLURM says and marks what it could not find with `FILL IN`. `sites/example.conf` has every key with what it does, and the appendix "Installing makep on a cluster" of the manual has every step.
 
 ## Use it
 
@@ -53,7 +53,7 @@ The program, its reports and the manual are in English. The comments in the code
 
 I check makep against real structures and real runs, but it will still get things wrong. Read what it writes, above all `review.txt` before you build. If something looks odd, please open an issue.
 
-Until now it has run on one cluster, so a new one will probably find something that I did not think of. Tell me and I will look at it.
+Until now it has run on two clusters, and on the second one only with a small protein, so a new one will probably find something that I did not think of. Tell me and I will look at it.
 
 ## About
 

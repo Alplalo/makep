@@ -101,7 +101,10 @@ def traer_pdb(pdb):
                 return nombre
             except RED as e:
                 error = e
-        print(f"Could not download {pdb.upper()} from the RCSB ({error}). Download it by hand and give me the file")
+        proxy = "" if os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY") else (
+            ". If this machine reaches the internet through a proxy, set it first: export https_proxy=http://...")
+        print(f"Could not download {pdb.upper()} from the RCSB ({error}). Download it by hand and give me the file"
+              + proxy)
         return None
     print(f"{pdb} does not exist (and it is not a 4-letter PDB code)")
     return None

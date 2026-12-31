@@ -236,7 +236,8 @@ def guion_job(job_config, job_params, queue_config, job_name, qos_name, tiempo, 
     # CPU: poco para un job de 1 CPU con un sistema grande. Con GPU (job_params["GPU"], lo de con_gpu en envia_job)
     gpu = bool(job_params.get("GPU"))
     f.write(cabecera_sbatch(job_name, f"{job_script}_%j.out", f"{job_script}_%j.err", queue_config, qos_name, tiempo,
-                            cpus_por_tarea=n_cpus, mem_gb=mem_job(job_config, n_cpus, job_params.get("MEM_GB"), gpu),
+                            cpus_por_tarea=n_cpus,
+                            mem_gb=mem_job(job_config, n_cpus, job_params.get("MEM_GB"), gpu, queue_config),
                             gpu=gpu, dependencia=dependencia))
     f.write("\nsource /etc/profile\n\n")
     f.write(f"{purgar_modulos(queue_config)}\n")

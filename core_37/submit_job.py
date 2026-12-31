@@ -183,7 +183,7 @@ class CLIJobSubmitter:
         n_cpus = job_params.get("N_CPUS") or cpus_defecto(job_config["n_cpus"], queue_config)
         print(f"Submitting job '{job_name}' to queue '{queue_config['name']}' "
               "(" + (f"qos: {qos_name}, " if qos_name else "") + f"cpus: {n_cpus}, " + ("1 GPU, " if gpu else "")
-              + f"mem: {mem_job(job_config, n_cpus, job_params.get('MEM_GB'), gpu)}G)...")
+              + f"mem: {mem_job(job_config, n_cpus, job_params.get('MEM_GB'), gpu, queue_config)}G)...")
         return self.job_manager.envia_job(job_id, queue_id, extra_params=job_params)
 
 
